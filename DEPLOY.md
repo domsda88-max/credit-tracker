@@ -32,8 +32,24 @@ startCommand: npm start          # node dist/index.js
 | `JWT_EXPIRES_IN` | `7d` |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | из `render-secrets.txt` |
 | `CLIENT_ORIGIN` | `https://credit-tracker-api.onrender.com` |
+| `TELEGRAM_BOT_TOKEN` | токен из @BotFather (только в Render Environment) |
+| `TELEGRAM_BOT_USERNAME` | username бота без `@` (необязательно) |
+| `TELEGRAM_WEBHOOK_SECRET` | случайные 64 hex (`generateValue: true` в `render.yaml`) |
+| `APP_URL` | `https://credit-tracker-api.onrender.com` (иначе берётся `RENDER_EXTERNAL_URL`) |
 
 Менять переменные — только через API: `PUT /v1/services/{id}/env-vars/{KEY}` с телом `{"value": "..."}` (PATCH не поддерживается, при создании сервиса `envVars` игнорируются).
+
+## Telegram-бот
+
+Бот работает через **webhook** (`POST /api/telegram/webhook`), поэтому не требует отдельного процесса и переживает сон Render: Telegram повторяет доставку, а операции идемпотентны.
+
+1. Создайте бота в @BotFather и положите токен в `TELEGRAM_BOT_TOKEN` (Render → Environment).
+2. При старте сервер сам вызывает `setWebhook` на `${APP_URL|PUBLIC_BASE_URL|RENDER_EXTERNAL_URL}/api/telegram/webhook`. Секрет берётся из `TELEGRAM_WEBHOOK_SECRET`, а если он не задан — детерминированно выводится из токена бота, поэтому достаточно одного `TELEGRAM_BOT_TOKEN`. Входящие запросы без правильного секретного заголовка отклоняются (401) — поддельные update'ы не пройдут.
+3. В приложении: **Настройки → Уведомления → Telegram-бот → Подключить**. Появится код и deep-link `t.me/<bot>?start=<код>`.
+4. Команды бота: `/status`, `/debts`, `/payments` (кнопка «Оплатить»), `/on`, `/off`, `/stop`, `/help`.
+5. Уведомления о платежах, просрочке, заморозке, мотивации и вехах дублируются в Telegram автоматически — та же точка `sendUniquePush`, тот же `dedupKey`.
+
+Если бот выключен (нет токена), приложение работает как раньше: Telegram-маршруты вернут 503, а push продолжит работать.
 
 ## Подводные камни (проверено на практике)
 

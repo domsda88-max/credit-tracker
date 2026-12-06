@@ -32,6 +32,11 @@ model User {
   subscriptions PushSubscription[]
   notifications NotificationLog[]
   telegramChatId String?             @unique
+  telegramUsername String? // @username для отображения в настройках
+  telegramLinkedAt DateTime?
+  telegramLinkCode String?             @unique // одноразовый код для /start <code>
+  telegramLinkCodeExpiresAt DateTime?
+  telegramNotificationsEnabled Boolean @default(true)
   telegramLinkCodes TelegramLinkCode[]
 }
 

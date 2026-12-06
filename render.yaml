@@ -36,3 +36,11 @@ services:
       # Совпадает с адресом сервиса (same-origin)
       - key: CLIENT_ORIGIN
         sync: false
+      # ——— Telegram-бот ———
+      # Токен из @BotFather и секрет webhook задаются только в панели Render.
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_WEBHOOK_SECRET
+        generateValue: true
+      # APP_URL не нужен: Render сам даёт RENDER_EXTERNAL_URL.
+      # Username бота определится через getMe при первом запросе.

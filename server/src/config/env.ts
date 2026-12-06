@@ -6,6 +6,22 @@ import { z } from 'zod';
  * Если чего-то не хватает — сервер падает сразу с понятной ошибкой,
  * а не в рантайме на первом запросе.
  */
+/**
+ * Необязательная строка: пустое значение из .env (`KEY=""`) считаем отсутствием,
+ * иначе zod ругался бы на min(1) у незаполненной переменной.
+ */
+const optionalString = (min = 1) =>
+  z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.string().min(min).optional(),
+  );
+
+const optionalUrl = () =>
+  z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.string().url().optional(),
+  );
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().int().positive().default(4000),
@@ -16,12 +32,19 @@ const envSchema = z.object({
   VAPID_PRIVATE_KEY: z.string().min(1, 'VAPID_PRIVATE_KEY обязателен (npm run vapid:gen)'),
   VAPID_SUBJECT: z.string().default('mailto:admin@example.com'),
   CLIENT_ORIGIN: z.string().default('*'),
-  TELEGRAM_BOT_TOKEN: z.preprocess((v) => v === '' ? undefined : v, z.string().regex(/^\d+:[A-Za-z0-9_-]+$/).optional()),
-  TELEGRAM_WEBHOOK_SECRET: z.preprocess((v) => v === '' ? undefined : v, z.string().min(16).optional()),
-  PUBLIC_BASE_URL: z.preprocess((v) => v === '' ? undefined : v, z.string().url().optional()),
-}).superRefine((value, ctx) => {
-  const values = [value.TELEGRAM_BOT_TOKEN, value.TELEGRAM_WEBHOOK_SECRET, value.PUBLIC_BASE_URL];
-  if (values.some(Boolean) && !values.every(Boolean)) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Telegram requires TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET and PUBLIC_BASE_URL together' });
+  // ——— Telegram-бот (необязательно: без токена бот просто выключен) ———
+  TELEGRAM_BOT_TOKEN: optionalString(),
+  TELEGRAM_BOT_USERNAME: optionalString(),
+  /** Секрет из setWebhook: Telegram присылает его в X-Telegram-Bot-Api-Secret-Token. */
+  TELEGRAM_WEBHOOK_SECRET: optionalString(8),
+  /** Для локальных тестов можно подменить на mock-сервер. */
+  TELEGRAM_API_BASE: z.string().url().default('https://api.telegram.org'),
+  /** Публичный адрес приложения — для кнопки «Открыть приложение» в сообщениях. */
+  APP_URL: optionalUrl(),
+  /** Прежнее имя APP_URL (совместимость с уже настроенным Render). */
+  PUBLIC_BASE_URL: optionalUrl(),
+  /** Явный адрес webhook; иначе собирается из APP_URL/PUBLIC_BASE_URL/RENDER_EXTERNAL_URL. */
+  TELEGRAM_WEBHOOK_URL: optionalUrl(),
 });
 
 const parsed = envSchema.safeParse(process.env);

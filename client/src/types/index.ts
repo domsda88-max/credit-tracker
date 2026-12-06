@@ -18,6 +18,9 @@ export interface User {
   motivationPerDay?: number;
   /** Monthly income; null when not set. */
   monthlyIncome: number | null;
+  telegramUsername?: string | null;
+  telegramLinkedAt?: string | null;
+  telegramNotificationsEnabled?: boolean;
 }
 
 export interface AuthResponse {

@@ -1,8 +1,8 @@
 import webpush from 'web-push';
 import { prisma } from '../../config/prisma';
 import { ensureVapidConfigured, getVapidPublicKey } from '../../config/vapid';
+import { sendTelegramToUser } from '../telegram/telegram.notify';
 import type { SubscribeDto } from './push.schemas';
-import { sendTelegramToUser } from '../telegram/telegram.service';
 
 /** Полезная нагрузка push-уведомления (формат, который читает Service Worker). */
 export interface PushPayload {
@@ -94,6 +94,10 @@ export async function sendUniquePush(
   }
 
   await pushService.sendToUser(userId, payload);
-  await sendTelegramToUser(userId, payload);
+
+  // Дублируем в Telegram, если аккаунт привязан. Ошибки Telegram не влияют
+  // на push и не ломают вызывающую джобу.
+  await sendTelegramToUser(userId, payload).catch(() => false);
+
   return true;
 }

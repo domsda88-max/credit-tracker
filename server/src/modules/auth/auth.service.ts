@@ -17,6 +17,9 @@ const publicUserSelect = {
   motivationTime: true,
   motivationPerDay: true,
   monthlyIncome: true,
+  telegramUsername: true,
+  telegramLinkedAt: true,
+  telegramNotificationsEnabled: true,
 } as const;
 
 function signToken(userId: string, email: string): string {
