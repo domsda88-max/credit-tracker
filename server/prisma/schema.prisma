@@ -241,3 +241,12 @@ model TelegramLinkCode {
   createdAt DateTime @default(now())
   @@index([userId, expiresAt])
 }
+
+// ————————————————————————— Чистка чата с Telegram-ботом —————————————————————————
+
+model TelegramChatState {
+  chatId          String   @id
+  messageIds      String[] @default([])
+  notificationIds String[] @default([])
+  updatedAt       DateTime @updatedAt
+}

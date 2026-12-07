@@ -149,6 +149,13 @@ export const telegramApi = {
     });
   },
 
+  deleteMessage(chatId: number | string, messageId: number) {
+    return request<boolean>('deleteMessage', {
+      chat_id: chatId,
+      message_id: messageId,
+    });
+  },
+
   answerCallbackQuery(callbackQueryId: string, text?: string) {
     return request<boolean>('answerCallbackQuery', {
       callback_query_id: callbackQueryId,

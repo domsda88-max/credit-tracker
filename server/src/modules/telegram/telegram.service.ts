@@ -12,6 +12,12 @@ import {
   type TelegramMessage,
   type TelegramUpdate,
 } from './telegram.api';
+import {
+  clearBotChat,
+  deleteUserMessage,
+  editOrSendBotMessage,
+  sendBotMessage,
+} from './telegram.chat';
 import { escapeHtml, formatDate, formatMoney, parseCommand, remainingAmount } from './telegram.format';
 
 /** Срок жизни кода привязки. */
@@ -43,7 +49,7 @@ function chatKey(id: number | string): string {
 
 async function reply(chatId: number | string, text: string): Promise<void> {
   try {
-    await telegramApi.sendMessage(chatId, text);
+    await sendBotMessage(chatId, text);
   } catch (error) {
     console.error('[telegram] Не удалось отправить сообщение:', (error as Error).message);
   }
@@ -258,7 +264,7 @@ async function paymentsMessage(chatId: number | string, userId: string): Promise
   });
 
   try {
-    await telegramApi.sendMessage(
+    await sendBotMessage(
       chatId,
       [`📅 <b>Ближайшие платежи</b>`, '', ...lines, '', 'Нажмите кнопку, чтобы отметить платёж оплаченным.'].join('\n'),
       { reply_markup: { inline_keyboard: keyboard } },
@@ -307,14 +313,10 @@ async function askPay(
   };
 
   if (messageId) {
-    try {
-      await telegramApi.editMessageText(chatId, messageId, text, { reply_markup: keyboard });
-      return;
-    } catch {
-      // Сообщение могло устареть — отправим новое.
-    }
+    await editOrSendBotMessage(chatId, messageId, text, { reply_markup: keyboard });
+    return;
   }
-  await telegramApi.sendMessage(chatId, text, { reply_markup: keyboard });
+  await sendBotMessage(chatId, text, { reply_markup: keyboard });
 }
 
 async function confirmPay(
@@ -344,7 +346,7 @@ async function confirmPay(
     );
     const text = '✅ Платёж отмечен как оплаченный. Данные в Credit Tracker обновлены.';
     if (messageId) {
-      await telegramApi.editMessageText(chatId, messageId, text).catch(() => reply(chatId, text));
+      await editOrSendBotMessage(chatId, messageId, text);
     } else {
       await reply(chatId, text);
     }
@@ -359,6 +361,10 @@ async function confirmPay(
 
 async function handleMessage(message: TelegramMessage): Promise<void> {
   const chatId = message.chat.id;
+  // Чистим прошлые ответы и саму команду: в чате остаётся только актуальный ответ.
+  await clearBotChat(chatId);
+  await deleteUserMessage(chatId, message.message_id, message.chat.type);
+
   const username = message.from?.username;
   const text = message.text ?? '';
   const { command, args } = parseCommand(text);
@@ -454,23 +460,26 @@ async function handleCallback(query: TelegramCallbackQuery): Promise<void> {
   const userId = chatKey(query.from.id);
   const data = query.data ?? '';
   const parts = data.split(':');
+  const messageId = query.message?.message_id;
 
   const user = await getLinkedUser(chatId);
   if (!user) {
     await telegramApi.answerCallbackQuery(query.id, 'Аккаунт не привязан').catch(() => undefined);
+    await clearBotChat(chatId);
     await reply(chatId, '🔗 Аккаунт не привязан. Откройте Настройки → Telegram в приложении.');
     return;
   }
 
-  const messageId = query.message?.message_id;
-
   if (parts[0] === 'pay' && parts[1] === 'ask' && parts[2]) {
     await telegramApi.answerCallbackQuery(query.id).catch(() => undefined);
+    // Оставляем только сообщение, на кнопку которого нажали, — его и правим.
+    await clearBotChat(chatId, messageId);
     await askPay(chatId, user.id, parts[2], messageId);
     return;
   }
 
   if (parts[0] === 'pay' && parts[1] === 'ok' && parts[2]) {
+    await clearBotChat(chatId, messageId);
     const result = await confirmPay(chatId, user.id, parts[2], messageId);
     await telegramApi
       .answerCallbackQuery(query.id, result.ok ? 'Оплата отмечена ✅' : result.text)
@@ -480,15 +489,17 @@ async function handleCallback(query: TelegramCallbackQuery): Promise<void> {
 
   if (parts[0] === 'pay' && parts[1] === 'no') {
     await telegramApi.answerCallbackQuery(query.id, 'Отменено').catch(() => undefined);
+    await clearBotChat(chatId, messageId);
     if (messageId) {
-      await telegramApi
-        .editMessageText(chatId, messageId, '↩️ Оплата отменена.')
-        .catch(() => reply(chatId, '↩️ Оплата отменена.'));
+      await editOrSendBotMessage(chatId, messageId, '↩️ Оплата отменена.');
+    } else {
+      await reply(chatId, '↩️ Оплата отменена.');
     }
     return;
   }
 
   await telegramApi.answerCallbackQuery(query.id).catch(() => undefined);
+  await clearBotChat(chatId);
   await reply(chatId, 'Кнопка устарела. Откройте /payments заново.');
 }
 

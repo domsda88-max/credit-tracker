@@ -23,6 +23,9 @@ const mocks = vi.hoisted(() => {
     sendMessage: vi.fn(),
     editMessageText: vi.fn(),
     answerCallbackQuery: vi.fn(),
+    clearChat: vi.fn(),
+    clearNotifications: vi.fn(),
+    deleteUserMessage: vi.fn(),
     getBotUsername: vi.fn(),
     creditList: vi.fn(),
     creditSummary: vi.fn(),
@@ -57,6 +60,14 @@ vi.mock('./telegram.api', () => ({
     setWebhook: vi.fn(),
     deleteWebhook: vi.fn(),
   },
+}));
+
+vi.mock('./telegram.chat', () => ({
+  sendBotMessage: mocks.sendMessage,
+  editOrSendBotMessage: mocks.editMessageText,
+  clearBotChat: mocks.clearChat,
+  clearBotNotifications: mocks.clearNotifications,
+  deleteUserMessage: mocks.deleteUserMessage,
 }));
 
 vi.mock('../credits/credits.service', () => ({
@@ -135,6 +146,8 @@ describe('Telegram-бот: сценарии', () => {
       }),
     );
     expect(mocks.sendMessage).toHaveBeenCalledWith(CHAT_ID, expect.stringContaining('Готово'));
+    expect(mocks.clearChat).toHaveBeenCalledWith(CHAT_ID);
+    expect(mocks.deleteUserMessage).toHaveBeenCalledWith(CHAT_ID, 1, 'private');
   });
 
   it('/start с неверным кодом не привязывает аккаунт', async () => {
@@ -195,6 +208,7 @@ describe('Telegram-бот: сценарии', () => {
       'telegram:s-1',
     );
     expect(mocks.answerCallbackQuery).toHaveBeenCalledWith('cb-1', 'Оплата отмечена ✅');
+    expect(mocks.clearChat).toHaveBeenCalledWith(CHAT_ID, 10);
   });
 
   it('чужий платёж нельзя оплатить через callback', async () => {

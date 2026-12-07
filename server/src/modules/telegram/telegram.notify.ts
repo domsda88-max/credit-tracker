@@ -1,6 +1,7 @@
 import { prisma } from '../../config/prisma';
 import { env } from '../../config/env';
-import { isTelegramConfigured, telegramApi, type ReplyMarkup } from './telegram.api';
+import { isTelegramConfigured, type ReplyMarkup } from './telegram.api';
+import { clearBotNotifications, sendBotMessage } from './telegram.chat';
 import { escapeHtml } from './telegram.format';
 
 export interface TelegramPayload {
@@ -44,9 +45,14 @@ export async function sendTelegramToUser(
   const text = `<b>${escapeHtml(payload.title)}</b>\n${escapeHtml(safeBody)}`;
 
   try {
-    await telegramApi.sendMessage(user.telegramChatId, text, {
-      reply_markup: appButton(payload.url),
-    });
+    // Прошлое уведомление стираем, чтобы бот не заваливал чат напоминаниями.
+    await clearBotNotifications(user.telegramChatId);
+    await sendBotMessage(
+      user.telegramChatId,
+      text,
+      { reply_markup: appButton(payload.url) },
+      'notification',
+    );
     return true;
   } catch (error) {
     console.error('[telegram] Ошибка отправки уведомления:', (error as Error).message);
