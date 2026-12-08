@@ -2,7 +2,6 @@ import { prisma } from '../../config/prisma';
 import { telegramApi, type SendMessageOptions, type TelegramMessage } from './telegram.api';
 
 /** Сообщения интерфейса и уведомления хранятся раздельно. */
-const MAX_TRACKED = 20;
 type MessageKind = 'reply' | 'notification';
 
 interface ChatState {
@@ -44,10 +43,18 @@ async function deleteQuietly(chatId: number | string, messageId: string | number
 
 async function remember(chatId: string, kind: MessageKind, messageId: number): Promise<void> {
   try {
-    const state = await readState(chatId);
-    const key = kind === 'notification' ? 'notificationIds' : 'messageIds';
-    state[key] = [...state[key].filter((id) => id !== String(messageId)), String(messageId)].slice(-MAX_TRACKED);
-    await writeState(chatId, state);
+    const id = String(messageId);
+    await prisma.telegramChatState.upsert({
+      where: { chatId },
+      create: {
+        chatId,
+        messageIds: kind === 'reply' ? [id] : [],
+        notificationIds: kind === 'notification' ? [id] : [],
+      },
+      update: kind === 'notification'
+        ? { notificationIds: { push: id } }
+        : { messageIds: { set: [id] } },
+    });
   } catch (error) {
     console.warn('[telegram] Не удалось запомнить сообщение для чистки:', (error as Error).message);
   }
@@ -57,8 +64,11 @@ async function forget(chatId: string, kind: MessageKind, messageId: number): Pro
   try {
     const state = await readState(chatId);
     const key = kind === 'notification' ? 'notificationIds' : 'messageIds';
-    state[key] = state[key].filter((id) => id !== String(messageId));
-    await writeState(chatId, state);
+    await prisma.telegramChatState.upsert({
+      where: { chatId },
+      create: { chatId, ...emptyState() },
+      update: { [key]: { set: state[key].filter((id) => id !== String(messageId)) } },
+    });
   } catch {
     // Не критично.
   }
@@ -132,7 +142,11 @@ export async function renderMainScreen(
   for (const id of latest.messageIds) {
     if (id !== keepId) await deleteQuietly(chatId, id);
   }
-  await writeState(key, { messageIds: [keepId], notificationIds: latest.notificationIds });
+  await prisma.telegramChatState.upsert({
+    where: { chatId: key },
+    create: { chatId: key, messageIds: [keepId], notificationIds: [] },
+    update: { messageIds: { set: [keepId] } },
+  });
   return message;
 }
 
@@ -145,7 +159,11 @@ export async function clearBotChat(chatId: number | string, keepMessageId?: numb
     for (const id of state.messageIds) {
       if (!keep.includes(id)) await deleteQuietly(chatId, id);
     }
-    await writeState(key, { messageIds: keep, notificationIds: state.notificationIds });
+    await prisma.telegramChatState.upsert({
+      where: { chatId: key },
+      create: { chatId: key, messageIds: keep, notificationIds: [] },
+      update: { messageIds: { set: keep } },
+    });
   } catch (error) {
     console.warn('[telegram] Не удалось очистить интерфейсные сообщения:', (error as Error).message);
   }
@@ -157,7 +175,11 @@ export async function clearBotNotifications(chatId: number | string): Promise<vo
     const key = String(chatId);
     const state = await readState(key);
     for (const id of state.notificationIds) await deleteQuietly(chatId, id);
-    await writeState(key, { ...state, notificationIds: [] });
+    await prisma.telegramChatState.upsert({
+      where: { chatId: key },
+      create: { chatId: key, messageIds: [], notificationIds: [] },
+      update: { notificationIds: { set: [] } },
+    });
   } catch (error) {
     console.warn('[telegram] Не удалось очистить уведомления:', (error as Error).message);
   }
