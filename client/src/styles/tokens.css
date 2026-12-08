@@ -28,6 +28,8 @@
 
   /* Текстовые оттенки на заливках: сохраняют контраст AA */
   --c-primary-strong: 86 56 176; /* #5638B0 */
+  /* Текст/иконки поверх залитой акцентной пилюли навигации. */
+  --c-on-primary: 255 255 255; /* белый на #7352D4 → контраст ≈ 5.6:1 */
   --c-success-strong: 29 110 84;
   --c-warning-strong: 138 90 30;
   --c-danger-strong: 166 58 66;
@@ -60,6 +62,7 @@
   --color-t3: rgb(var(--c-t3));
 
   --color-primary-fg: rgb(var(--c-primary-strong));
+  --color-on-primary: rgb(var(--c-on-primary));
   --color-grace: rgb(var(--c-grace));
   --color-grace-fg: rgb(var(--c-grace-strong));
   --color-grace-soft: rgb(var(--c-grace-soft));
@@ -110,6 +113,9 @@
 
   /* В тёмной теме базовые акценты уже контрастны на тёмных поверхностях */
   --c-primary-strong: 166 155 207;
+  /* На светлой лавандовой пилюле читается только тёмный текст. */
+  --c-on-primary: 17 21 28;
+  --color-on-primary: rgb(var(--c-on-primary));
   --c-success-strong: 84 185 151;
   --c-warning-strong: 229 177 95;
   --c-danger-strong: 239 119 125;

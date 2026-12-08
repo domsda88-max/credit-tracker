@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react';
 import { BarChart3, Home, Landmark, Settings2, type LucideIcon } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
@@ -31,19 +32,32 @@ export function FloatingNav({ offlineCount = 0 }: FloatingNavProps = {}) {
   };
 
   const activeIndex = Math.max(0, ITEMS.findIndex(({ path }) => isActive(path)));
+  // Индекс нажатого пункта: нужен для сжатия капсулы активной вкладки.
+  const [pressedIndex, setPressedIndex] = useState<number | null>(null);
+  // Волна нажатия: id позволяет перезапускать анимацию при повторном тапе.
+  const [wave, setWave] = useState<{ index: number; id: number } | null>(null);
+  const waveId = useRef(0);
+
+  const releasePress = () => setPressedIndex(null);
+
+  const handlePress = (index: number) => {
+    setPressedIndex(index);
+    waveId.current += 1;
+    setWave({ index, id: waveId.current });
+  };
 
   return (
     <nav
       aria-label="Основная навигация"
-      className="glass-bar floating-nav fixed bottom-[calc(env(safe-area-inset-bottom,0px)+6px)] left-1/2 z-[60] w-[302px] max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-[20px] border px-2 py-1.5 shadow-nav"
+      className="glass-bar floating-nav fixed bottom-[calc(env(safe-area-inset-bottom,0px)+6px)] left-1/2 z-[60] w-[302px] max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-[26px] border px-2 py-1.5 shadow-nav"
     >
       <div className="floating-nav__items relative grid grid-cols-4 gap-1">
         <span
           aria-hidden="true"
-          className="floating-nav__active-pill"
+          className={`floating-nav__active-pill${pressedIndex === activeIndex ? ' is-pressed' : ''}`}
           style={{ transform: `translateX(calc(${activeIndex * 100}% + ${activeIndex * 4}px))` }}
         />
-        {ITEMS.map(({ path, icon: Icon, label }) => {
+        {ITEMS.map(({ path, icon: Icon, label }, index) => {
           const active = isActive(path);
           const showOffline = path === '/' && offlineCount > 0;
           return (
@@ -53,21 +67,26 @@ export function FloatingNav({ offlineCount = 0 }: FloatingNavProps = {}) {
               aria-label={label}
               aria-current={active ? 'page' : undefined}
               onClick={() => navigate(path)}
-              className={`ui-press relative z-10 flex h-[52px] w-full min-w-0 flex-col items-center justify-center gap-1 rounded-2xl px-1 transition-colors duration-200 ${
-                active ? 'text-primary-fg' : 'text-t3 hover:text-t1'
+              onPointerDown={() => handlePress(index)}
+              onPointerUp={releasePress}
+              onPointerLeave={releasePress}
+              onPointerCancel={releasePress}
+              className={`floating-nav__item relative z-10 flex h-[52px] w-full min-w-0 flex-col items-center justify-center gap-1 px-1 transition-colors duration-200 ${
+                active ? 'floating-nav__item--active' : 'text-t3 hover:text-t1'
               }`}
             >
-              <span
-                className={`flex h-6 w-11 items-center justify-center rounded-full transition-all duration-200 ${
-                  active ? 'nav-icon-active' : 'bg-transparent'
-                }`}
-              >
-                <Icon
-                  size={20}
-                  strokeWidth={active ? 2.4 : 2}
+              {wave && wave.index === index ? (
+                <span
+                  key={wave.id}
                   aria-hidden="true"
-                  className={`transition-transform duration-200 ${active ? 'scale-110' : ''}`}
+                  className="floating-nav__wave"
+                  onAnimationEnd={() =>
+                    setWave((current) => (current && current.id === wave.id ? null : current))
+                  }
                 />
+              ) : null}
+              <span className="floating-nav__icon flex h-6 w-11 items-center justify-center rounded-full">
+                <Icon size={20} strokeWidth={active ? 2.4 : 2} aria-hidden="true" />
               </span>
               <span className="text-[10px] font-medium leading-none tracking-[-0.01em]">{label}</span>
               {showOffline && (
