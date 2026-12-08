@@ -483,7 +483,7 @@ async function confirmEarlyMessage(
 }
 
 async function applyEarlyRepayment(
-  chatId: number | string, userId: string, creditId: string, amount: number, callbackId: string,
+  chatId: number | string, userId: string, creditId: string, amount: number, confirmationMessageId: number,
 ): Promise<void> {
   try {
     const credit = await prisma.credit.findFirst({
@@ -499,7 +499,7 @@ async function applyEarlyRepayment(
       userId,
       creditId,
       { amount, note: 'Досрочное погашение через Telegram' },
-      `telegram:${callbackId}`,
+      `telegram:early:${creditId}:${amount}:${confirmationMessageId}`,
     );
     await dashboardMessage(chatId, userId);
   } catch (error) {
@@ -661,7 +661,12 @@ async function handleCallback(query: TelegramCallbackQuery): Promise<void> {
     if (parts[0] === 'early' && parts[1] === 'ok' && parts[2] && parts[3]) {
       const amount = Number(parts[3]);
       await telegramApi.answerCallbackQuery(query.id, 'Проверяю операцию…').catch(() => undefined);
-      await applyEarlyRepayment(chatId, user.id, parts[2], amount, query.id);
+      const confirmationMessageId = query.message?.message_id;
+      if (!confirmationMessageId) {
+        await telegramApi.answerCallbackQuery(query.id, 'Не удалось проверить экран подтверждения').catch(() => undefined);
+        return;
+      }
+      await applyEarlyRepayment(chatId, user.id, parts[2], amount, confirmationMessageId);
       return;
     }
 
