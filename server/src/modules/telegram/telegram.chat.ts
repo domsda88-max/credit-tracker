@@ -1,18 +1,8 @@
 import { prisma } from '../../config/prisma';
 import { telegramApi, type SendMessageOptions, type TelegramMessage } from './telegram.api';
 
-/**
- * Чистка чата с ботом.
- *
- * Telegram не умеет «удалить через N минут», поэтому бот сам стирает свои
- * прошлые сообщения: перед ответом на новую команду и перед новым
- * уведомлением. Список отправленных message_id храним в БД, чтобы сообщения
- * не копились даже после перезапуска Render (free-инстанс часто засыпает).
- */
-
-/** Сколько последних сообщений помним. Больше в чате и так не должно быть. */
+/** Сообщения интерфейса и уведомления хранятся раздельно. */
 const MAX_TRACKED = 20;
-
 type MessageKind = 'reply' | 'notification';
 
 interface ChatState {
@@ -44,14 +34,11 @@ async function writeState(chatId: string, state: ChatState): Promise<void> {
   });
 }
 
-async function deleteQuietly(
-  chatId: number | string,
-  messageId: string | number,
-): Promise<void> {
+async function deleteQuietly(chatId: number | string, messageId: string | number): Promise<void> {
   try {
     await telegramApi.deleteMessage(chatId, Number(messageId));
   } catch {
-    // Сообщение старше 48 часов, уже удалено или нет прав — не мешаем работе.
+    // Уже удалено, слишком старое сообщение или нет прав.
   }
 }
 
@@ -59,9 +46,7 @@ async function remember(chatId: string, kind: MessageKind, messageId: number): P
   try {
     const state = await readState(chatId);
     const key = kind === 'notification' ? 'notificationIds' : 'messageIds';
-    const ids = state[key].filter((id) => id !== String(messageId));
-    ids.push(String(messageId));
-    state[key] = ids.slice(-MAX_TRACKED);
+    state[key] = [...state[key].filter((id) => id !== String(messageId)), String(messageId)].slice(-MAX_TRACKED);
     await writeState(chatId, state);
   } catch (error) {
     console.warn('[telegram] Не удалось запомнить сообщение для чистки:', (error as Error).message);
@@ -75,11 +60,10 @@ async function forget(chatId: string, kind: MessageKind, messageId: number): Pro
     state[key] = state[key].filter((id) => id !== String(messageId));
     await writeState(chatId, state);
   } catch {
-    // Не критично: запись всё равно перезапишется при следующей отправке.
+    // Не критично.
   }
 }
 
-/** Отправить сообщение и запомнить его для последующей чистки. */
 export async function sendBotMessage(
   chatId: number | string,
   text: string,
@@ -87,16 +71,11 @@ export async function sendBotMessage(
   kind: MessageKind = 'reply',
 ): Promise<TelegramMessage> {
   const message = await telegramApi.sendMessage(chatId, text, options);
-  if (message?.message_id != null) {
-    await remember(String(chatId), kind, message.message_id);
-  }
+  if (message?.message_id != null) await remember(String(chatId), kind, message.message_id);
   return message;
 }
 
-/**
- * Заменить сообщение (правка на месте). Если правка не удалась — удаляем
- * старое и отправляем новое, чтобы в чате не оставалось дублей.
- */
+/** Совместимый edit-or-send для отдельных операций. */
 export async function editOrSendBotMessage(
   chatId: number | string,
   messageId: number | undefined,
@@ -117,45 +96,73 @@ export async function editOrSendBotMessage(
 }
 
 /**
- * Стереть прошлые ответы и уведомления. `keepMessageId` оставляет сообщение,
- * на кнопку которого только что нажали: его бот отредактирует на месте.
+ * Единый экран: правим последнее интерфейсное сообщение, старые ответы удаляем.
+ * notificationIds намеренно сохраняются и никогда не затрагиваются этим путём.
  */
-export async function clearBotChat(
+export async function renderMainScreen(
   chatId: number | string,
-  keepMessageId?: number,
-): Promise<void> {
+  text: string,
+  options: SendMessageOptions = {},
+): Promise<TelegramMessage> {
+  const key = String(chatId);
+  const state = await readState(key);
+  const currentId = state.messageIds[state.messageIds.length - 1];
+  let message: TelegramMessage | null = null;
+
+  if (currentId) {
+    try {
+      message = await telegramApi.editMessageText(chatId, Number(currentId), text, {
+        ...options,
+        reply_markup: options.reply_markup ?? { inline_keyboard: [] },
+      });
+    } catch {
+      await deleteQuietly(chatId, currentId);
+    }
+  }
+
+  if (!message) {
+    message = await telegramApi.sendMessage(chatId, text, {
+      ...options,
+      reply_markup: options.reply_markup ?? { inline_keyboard: [] },
+    });
+  }
+
+  const latest = await readState(key);
+  const keepId = String(message.message_id);
+  for (const id of latest.messageIds) {
+    if (id !== keepId) await deleteQuietly(chatId, id);
+  }
+  await writeState(key, { messageIds: [keepId], notificationIds: latest.notificationIds });
+  return message;
+}
+
+/** Удаляет только интерфейсные сообщения, сохраняя отдельные уведомления. */
+export async function clearBotChat(chatId: number | string, keepMessageId?: number): Promise<void> {
   try {
     const key = String(chatId);
     const state = await readState(key);
-    const keep = keepMessageId != null ? [String(keepMessageId)] : [];
-    const toDelete = [
-      ...state.messageIds.filter((id) => !keep.includes(id)),
-      ...state.notificationIds,
-    ];
-    for (const id of toDelete) {
-      await deleteQuietly(chatId, id);
+    const keep = keepMessageId == null ? [] : [String(keepMessageId)];
+    for (const id of state.messageIds) {
+      if (!keep.includes(id)) await deleteQuietly(chatId, id);
     }
-    await writeState(key, { messageIds: keep, notificationIds: [] });
+    await writeState(key, { messageIds: keep, notificationIds: state.notificationIds });
   } catch (error) {
-    console.warn('[telegram] Не удалось очистить чат:', (error as Error).message);
+    console.warn('[telegram] Не удалось очистить интерфейсные сообщения:', (error as Error).message);
   }
 }
 
-/** Стереть только прошлые уведомления, не трогая ответы на команды. */
+/** Уведомления чистятся только собственным жизненным циклом уведомлений. */
 export async function clearBotNotifications(chatId: number | string): Promise<void> {
   try {
     const key = String(chatId);
     const state = await readState(key);
-    for (const id of state.notificationIds) {
-      await deleteQuietly(chatId, id);
-    }
+    for (const id of state.notificationIds) await deleteQuietly(chatId, id);
     await writeState(key, { ...state, notificationIds: [] });
   } catch (error) {
     console.warn('[telegram] Не удалось очистить уведомления:', (error as Error).message);
   }
 }
 
-/** Удалить команду пользователя (боты могут делать это в личных чатах). */
 export async function deleteUserMessage(
   chatId: number | string,
   messageId: number,
