@@ -54,7 +54,7 @@ The current clearBotChat() deletes both reply messages and notification messages
 - Existing `paymentsService.payInstallment()` remains the write path.
 
 ### 5. Early repayment
-- Implemented credit selection, fixed quick amounts in 1,000-unit increments, and a separate confirmation screen.
+- Implemented strategy selection: avalanche (highest rate first) or snowball (smallest balance first), then credit selection, fixed quick amounts in 1,000-unit increments, and a separate confirmation screen.
 - Presets are bounded by the current outstanding balance; no amount input or in-memory pending state is used.
 - Credit ownership, active status, supported type, amount step, and current balance are revalidated before the write.
 - `paymentsService.earlyRepayment()` remains the only financial write path; its existing business rules, schedule/history writes, and idempotency are retained.
