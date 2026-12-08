@@ -17,7 +17,7 @@ import {
   deleteUserMessage,
   renderMainScreen,
 } from './telegram.chat';
-import { escapeHtml, formatDate, formatMoney, parseCommand, remainingAmount } from './telegram.format';
+import { earlyRepaymentPresets, escapeHtml, formatDate, formatMoney, parseCommand, remainingAmount, utcMonthRange } from './telegram.format';
 
 /** Срок жизни кода привязки. */
 const LINK_CODE_TTL_MS = 15 * 60 * 1000;
@@ -253,9 +253,7 @@ async function debtsMessage(chatId: number | string, userId: string): Promise<vo
 }
 
 async function paymentsMessage(chatId: number | string, userId: string): Promise<void> {
-  const now = new Date();
-  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const nextMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+  const { start: monthStart, end: nextMonthStart } = utcMonthRange();
   const items = await prisma.paymentSchedule.findMany({
     where: {
       status: { in: ['PENDING', 'PARTIALLY_PAID'] },
@@ -421,16 +419,13 @@ async function earlyAmountsMessage(chatId: number | string, userId: string, cred
     });
     return;
   }
-  const balance = Math.floor(Number(credit.outstanding));
-  const maxPreset = Math.floor(balance / 1000) * 1000;
-  if (maxPreset < 1000) {
+  const amounts = earlyRepaymentPresets(Number(credit.outstanding));
+  if (amounts.length === 0) {
     await reply(chatId, `По кредиту «${escapeHtml(credit.name)}» остаток меньше 1 000 ₽. Быстрые суммы доступны только кратно 1 000 ₽.`, {
       reply_markup: { inline_keyboard: [[{ text: '↩️ К списку долгов', callback_data: 'nav:early' }]] },
     });
     return;
   }
-  const amounts = [1000, 2000, 3000, 4000, 5000, 6000, maxPreset]
-    .filter((amount, index, all) => amount <= maxPreset && all.indexOf(amount) === index);
   const rows: { text: string; callback_data: string }[][] = [];
   for (let index = 0; index < amounts.length; index += 2) {
     rows.push(amounts.slice(index, index + 2).map((amount) => ({
