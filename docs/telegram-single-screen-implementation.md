@@ -5,6 +5,7 @@
 - Main screen displays total outstanding debt / dashboard progress, current-calendar-month payments, and an entry point to early repayment.
 - Notifications mode: separate — notifications are separate messages and must never replace, edit, or be deleted as a side effect of rendering or navigating the main screen. Replacing an older notification with a newer notification remains allowed through the existing notification lifecycle.
 - No deployment and no database migrations are part of this work.
+- Early-repayment quick amounts are fixed increments of 1,000 currency units; show only amounts not exceeding the selected credit's current outstanding balance. No free-form amount entry and no pending amount stored in process memory.
 - Preserve all existing financial business rules.
 
 ## Repository findings (main)
@@ -62,8 +63,8 @@ The current clearBotChat() deletes both reply messages and notification messages
 - Require explicit confirmation before writing.
 - Show a clear result and refresh the same screen.
 - Important constraint: TelegramChatState has no durable pending-form/conversation-state field. An arbitrary amount-entry flow cannot safely depend on process memory (Render restarts / multiple instances), and migrations are explicitly out of scope. Do not ship an in-memory-only pending amount state.
-- Before implementing amount entry, choose either: (1) approve a later additive migration for durable flow state; or (2) explicitly approve a migration-free UI using a finite set of amount buttons.
-- Until that decision, implement the early-repayment entry screen and eligibility listing only; do not commit a financial operation without a validated amount and confirmation.
+- Approved migration-free amount flow: offer quick amount buttons in increments of 1,000, bounded by the selected credit's current outstanding balance. Encode and validate the selected amount in the callback; re-read the credit and balance before confirmation, verify ownership and eligibility, then require a separate explicit confirmation callback before invoking `paymentsService.earlyRepayment()`.
+- Do not offer arbitrary amount entry or store pending amount in process memory. If the remaining balance is below 1,000, no quick amount is available; show an explanatory message rather than inventing a non-multiple amount.
 
 ## Non-goals
 - No changes to credit/payment business rules.
@@ -80,7 +81,7 @@ The current clearBotChat() deletes both reply messages and notification messages
 5. The payments screen shows only current-calendar-month open installments; partial payments show only the remaining amount.
 6. Grace replenishment is not added to monthly obligations or free money.
 7. Payment confirmation uses the existing payment service and does not create duplicate financial events on repeated callbacks.
-8. Early repayment cannot be committed for unsupported credit types or without explicit confirmation.
+8. Early repayment offers only 1,000-unit increments not exceeding the current balance, and cannot be committed for unsupported credit types or without explicit confirmation.
 9. Stale/invalid callbacks do not mutate financial data.
 10. No Prisma schema or migration files are changed.
 
