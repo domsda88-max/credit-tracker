@@ -565,7 +565,7 @@ async function handleMessage(message: TelegramMessage): Promise<void> {
 
     case '/early':
     case '/досрочно':
-      await earlyMessage(chatId, user.id);
+      await earlyMessage(chatId);
       return;
 
     case '/on':
