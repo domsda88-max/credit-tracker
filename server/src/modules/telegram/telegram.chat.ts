@@ -25,14 +25,6 @@ async function readState(chatId: string): Promise<ChatState> {
   };
 }
 
-async function writeState(chatId: string, state: ChatState): Promise<void> {
-  await prisma.telegramChatState.upsert({
-    where: { chatId },
-    create: { chatId, ...state },
-    update: state,
-  });
-}
-
 async function deleteQuietly(chatId: number | string, messageId: string | number): Promise<void> {
   try {
     await telegramApi.deleteMessage(chatId, Number(messageId));
@@ -64,10 +56,13 @@ async function forget(chatId: string, kind: MessageKind, messageId: number): Pro
   try {
     const state = await readState(chatId);
     const key = kind === 'notification' ? 'notificationIds' : 'messageIds';
+    const ids = state[key].filter((id) => id !== String(messageId));
     await prisma.telegramChatState.upsert({
       where: { chatId },
       create: { chatId, ...emptyState() },
-      update: { [key]: { set: state[key].filter((id) => id !== String(messageId)) } },
+      update: kind === 'notification'
+        ? { notificationIds: { set: ids } }
+        : { messageIds: { set: ids } },
     });
   } catch {
     // Не критично.
