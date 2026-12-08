@@ -15,9 +15,7 @@ import {
 } from './telegram.api';
 import {
   deleteUserMessage,
-  editOrSendBotMessage,
   renderMainScreen,
-  sendBotMessage,
 } from './telegram.chat';
 import { escapeHtml, formatDate, formatMoney, parseCommand, remainingAmount } from './telegram.format';
 
@@ -77,7 +75,8 @@ function helpText(): string {
     '',
     '/status — статус привязки и сводка',
     '/debts — список кредитов и остатки',
-    '/payments — ближайшие платежи с кнопкой «Оплатить»',
+    '/payments — платежи текущего месяца',
+    '/early — досрочное погашение',
     '/on и /off — включить или выключить уведомления',
     '/stop — отвязать Telegram от аккаунта',
     '/help — эта справка',
@@ -221,11 +220,10 @@ async function statusMessage(chatId: number | string, userId: string, email: str
       notifications,
       '',
       summaryLine || 'Пока нет данных по кредитам.',
-      '',
-      '/debts — список, /payments — ближайшие платежи',
     ]
       .filter(Boolean)
       .join('\n'),
+    { reply_markup: mainKeyboard() },
   );
 }
 
@@ -233,7 +231,7 @@ async function debtsMessage(chatId: number | string, userId: string): Promise<vo
   const credits = (await creditsService.list(userId)).filter((credit) => credit.status === 'ACTIVE');
 
   if (credits.length === 0) {
-    await reply(chatId, '🎉 Активных кредитов нет. Отличная работа!');
+    await reply(chatId, '🎉 Активных кредитов нет. Отличная работа!', { reply_markup: mainKeyboard() });
     return;
   }
 
@@ -250,6 +248,7 @@ async function debtsMessage(chatId: number | string, userId: string): Promise<vo
   await reply(
     chatId,
     [`💳 <b>Активные кредиты (${credits.length})</b>`, '', ...lines, '', `💰 Итого: <b>${formatMoney(total)}</b>`].join('\n'),
+    { reply_markup: mainKeyboard() },
   );
 }
 
@@ -263,9 +262,16 @@ async function paymentsMessage(chatId: number | string, userId: string): Promise
       dueDate: { gte: monthStart, lt: nextMonthStart },
       credit: { userId, status: 'ACTIVE' },
     },
-    include: { credit: { select: { name: true, type: true } } },
+    include: { credit: { select: { name: true, type: true, graceReplenishSum: true } } },
     orderBy: { dueDate: 'asc' },
   });
+
+  const isGraceReplenishment = (item: (typeof items)[number]) =>
+    item.credit.type === 'CREDIT_CARD' &&
+    Number(item.interestPart) === 0 &&
+    Number(item.amount) === Number(item.credit.graceReplenishSum ?? -1);
+  const regularItems = items.filter((item) => !isGraceReplenishment(item));
+  const graceItems = items.filter(isGraceReplenishment);
 
   if (items.length === 0) {
     await reply(chatId, '🎉 В этом месяце открытых платежей по графику нет.', { reply_markup: {
@@ -274,14 +280,18 @@ async function paymentsMessage(chatId: number | string, userId: string): Promise
     return;
   }
 
-  const lines = items.map((item) => {
-    const left = remainingAmount(Number(item.amount), Number(item.paidAmount ?? 0));
-    const grace = item.credit.type === 'CREDIT_CARD' && Number(item.interestPart) === 0 &&
-      Number(item.amount) > 0 ? ' (проверьте: грейс)' : '';
-    return `• <b>${escapeHtml(item.credit.name)}</b> — ${formatMoney(left)} до <b>${formatDate(item.dueDate)}</b>${grace}`;
-  });
+  const lines = [
+    ...(regularItems.length ? ['<b>Обязательные платежи</b>', ...regularItems.map((item) => {
+      const left = remainingAmount(Number(item.amount), Number(item.paidAmount ?? 0));
+      return `• <b>${escapeHtml(item.credit.name)}</b> — ${formatMoney(left)} до <b>${formatDate(item.dueDate)}</b>`;
+    })] : ['Обязательных платежей в этом месяце нет.']),
+    ...(graceItems.length ? ['', '<b>Пополнение грейс-периода (отдельно, не входит в обязательства)</b>', ...graceItems.map((item) => {
+      const left = remainingAmount(Number(item.amount), Number(item.paidAmount ?? 0));
+      return `• ${escapeHtml(item.credit.name)} — ${formatMoney(left)} до ${formatDate(item.dueDate)}`;
+    })] : []),
+  ];
 
-  const keyboard = items.map((item) => {
+  const keyboard = regularItems.map((item) => {
     const left = remainingAmount(Number(item.amount), Number(item.paidAmount ?? 0));
     const label = `✅ ${item.credit.name.slice(0, 20)} — ${Math.round(left).toLocaleString('ru-RU')} ₽`;
     return [{ text: label.slice(0, 60), callback_data: `pay:ask:${item.id}` }];
@@ -290,7 +300,7 @@ async function paymentsMessage(chatId: number | string, userId: string): Promise
 
   await reply(chatId,
     [`📅 <b>Платежи за текущий месяц</b>`, '', ...lines,
-      '', 'Для отметки оплаты выберите платёж. Частичная оплата учитывается по остатку.'].join('\n'),
+      '', regularItems.length ? 'Для отметки обязательного платежа выберите его ниже.' : ''].filter(Boolean).join('\n'),
     { reply_markup: { inline_keyboard: keyboard } },
   );
 }
