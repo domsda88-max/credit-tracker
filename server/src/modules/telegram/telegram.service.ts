@@ -11,14 +11,13 @@ import {
   type TelegramCallbackQuery,
   type TelegramMessage,
   type TelegramUpdate,
+  type SendMessageOptions,
 } from './telegram.api';
 import {
-  clearBotChat,
   deleteUserMessage,
-  editOrSendBotMessage,
-  sendBotMessage,
+  renderMainScreen,
 } from './telegram.chat';
-import { escapeHtml, formatDate, formatMoney, parseCommand, remainingAmount } from './telegram.format';
+import { earlyRepaymentPresets, escapeHtml, formatDate, formatMoney, parseCommand, remainingAmount, utcMonthRange } from './telegram.format';
 
 /** Срок жизни кода привязки. */
 const LINK_CODE_TTL_MS = 15 * 60 * 1000;
@@ -47,9 +46,9 @@ function chatKey(id: number | string): string {
   return String(id);
 }
 
-async function reply(chatId: number | string, text: string): Promise<void> {
+async function reply(chatId: number | string, text: string, options: SendMessageOptions = {}): Promise<void> {
   try {
-    await sendBotMessage(chatId, text);
+    await renderMainScreen(chatId, text, options);
   } catch (error) {
     console.error('[telegram] Не удалось отправить сообщение:', (error as Error).message);
   }
@@ -76,13 +75,44 @@ function helpText(): string {
     '',
     '/status — статус привязки и сводка',
     '/debts — список кредитов и остатки',
-    '/payments — ближайшие платежи с кнопкой «Оплатить»',
+    '/payments — платежи текущего месяца',
+    '/early — досрочное погашение',
     '/on и /off — включить или выключить уведомления',
     '/stop — отвязать Telegram от аккаунта',
     '/help — эта справка',
     '',
     'Привязать аккаунт: откройте приложение → Настройки → Telegram.',
   ].join('\n');
+}
+
+
+function mainKeyboard() {
+  return {
+    inline_keyboard: [
+      [{ text: '💳 Мои долги', callback_data: 'nav:debts' }],
+      [{ text: '📅 Платежи в этом месяце', callback_data: 'nav:payments' }],
+      [{ text: '⚡ Досрочное погашение', callback_data: 'nav:early' }],
+    ],
+  };
+}
+
+async function dashboardMessage(chatId: number | string, userId: string): Promise<void> {
+  const summary = await creditsService.summary(userId);
+  const lines = [
+    '<b>Credit Tracker</b>',
+    '',
+    `💳 Активных долгов: <b>${summary.activeCount}</b>`,
+    `💰 Остаток долга: <b>${formatMoney(summary.outstandingSum)}</b>`,
+    `📆 Плановые платежи в этом месяце: <b>${formatMoney(summary.monthlyPayments)}</b>`,
+    summary.monthlyIncome === null
+      ? 'Доход не указан — свободные деньги не рассчитаны.'
+      : `🟢 Свободно: <b>${formatMoney(summary.freeMoney)}</b>`,
+    summary.graceReplenishTotal > 0
+      ? `ℹ️ Пополнение грейса отдельно: <b>${formatMoney(summary.graceReplenishTotal)}</b>`
+      : '',
+    summary.debtFreeDate ? `🏁 Последний платёж по графику: ${formatDate(summary.debtFreeDate)}` : '',
+  ].filter(Boolean);
+  await reply(chatId, lines.join('\n'), { reply_markup: mainKeyboard() });
 }
 
 async function startMessage(chatId: number | string): Promise<void> {
@@ -105,21 +135,7 @@ async function startMessage(chatId: number | string): Promise<void> {
     return;
   }
 
-  await reply(
-    chatId,
-    [
-      `✅ Аккаунт привязан: <b>${escapeHtml(user.email)}</b>`,
-      user.telegramLinkedAt ? `📅 С ${formatDate(user.telegramLinkedAt)}` : '',
-      user.telegramNotificationsEnabled ? '🔔 Уведомления включены' : '🔕 Уведомления выключены',
-      '',
-      'Что дальше:',
-      '/status — сводка по долгам',
-      '/payments — ближайшие платежи',
-      '/help — все команды',
-    ]
-      .filter(Boolean)
-      .join('\n'),
-  );
+  await dashboardMessage(chatId, user.id);
 }
 
 async function startWithCode(
@@ -204,11 +220,10 @@ async function statusMessage(chatId: number | string, userId: string, email: str
       notifications,
       '',
       summaryLine || 'Пока нет данных по кредитам.',
-      '',
-      '/debts — список, /payments — ближайшие платежи',
     ]
       .filter(Boolean)
       .join('\n'),
+    { reply_markup: mainKeyboard() },
   );
 }
 
@@ -216,7 +231,7 @@ async function debtsMessage(chatId: number | string, userId: string): Promise<vo
   const credits = (await creditsService.list(userId)).filter((credit) => credit.status === 'ACTIVE');
 
   if (credits.length === 0) {
-    await reply(chatId, '🎉 Активных кредитов нет. Отличная работа!');
+    await reply(chatId, '🎉 Активных кредитов нет. Отличная работа!', { reply_markup: mainKeyboard() });
     return;
   }
 
@@ -233,45 +248,62 @@ async function debtsMessage(chatId: number | string, userId: string): Promise<vo
   await reply(
     chatId,
     [`💳 <b>Активные кредиты (${credits.length})</b>`, '', ...lines, '', `💰 Итого: <b>${formatMoney(total)}</b>`].join('\n'),
+    { reply_markup: mainKeyboard() },
   );
 }
 
 async function paymentsMessage(chatId: number | string, userId: string): Promise<void> {
+  const { start: monthStart, end: nextMonthStart } = utcMonthRange();
   const items = await prisma.paymentSchedule.findMany({
     where: {
       status: { in: ['PENDING', 'PARTIALLY_PAID'] },
+      dueDate: { gte: monthStart, lt: nextMonthStart },
       credit: { userId, status: 'ACTIVE' },
     },
-    include: { credit: { select: { name: true } } },
+    include: { credit: { select: { name: true, type: true, graceReplenishSum: true, frozen: true } } },
     orderBy: { dueDate: 'asc' },
-    take: 5,
   });
 
-  if (items.length === 0) {
-    await reply(chatId, '🎉 Ближайших платежей нет.');
+  const isGraceReplenishment = (item: (typeof items)[number]) =>
+    item.credit.type === 'CREDIT_CARD' &&
+    Number(item.interestPart) === 0 &&
+    Number(item.amount) === Number(item.credit.graceReplenishSum ?? -1);
+  const visibleItems = items.filter((item) =>
+    !(item.credit.type === 'CREDIT_CARD' && item.credit.frozen) || isGraceReplenishment(item),
+  );
+  const regularItems = visibleItems.filter((item) => !isGraceReplenishment(item));
+  const graceItems = visibleItems.filter(isGraceReplenishment);
+
+  if (visibleItems.length === 0) {
+    await reply(chatId, '🎉 В этом месяце открытых платежей по графику нет.', { reply_markup: {
+      inline_keyboard: [[{ text: '↩️ На главную', callback_data: 'nav:home' }]],
+    }});
     return;
   }
 
-  const lines = items.map((item) => {
-    const left = remainingAmount(Number(item.amount), Number(item.paidAmount ?? 0));
-    return `• <b>${escapeHtml(item.credit.name)}</b> — ${formatMoney(left)} до <b>${formatDate(item.dueDate)}</b>`;
-  });
+  const lines = [
+    ...(regularItems.length ? ['<b>Обязательные платежи</b>', ...regularItems.map((item) => {
+      const left = remainingAmount(Number(item.amount), Number(item.paidAmount ?? 0));
+      return `• <b>${escapeHtml(item.credit.name)}</b> — ${formatMoney(left)} до <b>${formatDate(item.dueDate)}</b>`;
+    })] : ['Обязательных платежей в этом месяце нет.']),
+    ...(graceItems.length ? ['', '<b>Пополнение грейс-периода (отдельно, не входит в обязательства)</b>', ...graceItems.map((item) => {
+      const left = remainingAmount(Number(item.amount), Number(item.paidAmount ?? 0));
+      return `• ${escapeHtml(item.credit.name)} — ${formatMoney(left)} до ${formatDate(item.dueDate)}`;
+    })] : []),
+  ];
 
-  const keyboard = items.map((item) => {
+  const keyboard = regularItems.map((item) => {
     const left = remainingAmount(Number(item.amount), Number(item.paidAmount ?? 0));
-    const label = `✅ ${item.credit.name.slice(0, 24)} — ${left.toLocaleString('ru-RU')} ₽`;
-    return [{ text: label, callback_data: `pay:ask:${item.id}` }];
+    const label = `✅ ${item.credit.name.slice(0, 20)} — ${Math.round(left).toLocaleString('ru-RU')} ₽`;
+    return [{ text: label.slice(0, 60), callback_data: `pay:ask:${item.id}` }];
   });
+  keyboard.push([{ text: '↩️ На главную', callback_data: 'nav:home' }]);
 
-  try {
-    await sendBotMessage(
-      chatId,
-      [`📅 <b>Ближайшие платежи</b>`, '', ...lines, '', 'Нажмите кнопку, чтобы отметить платёж оплаченным.'].join('\n'),
-      { reply_markup: { inline_keyboard: keyboard } },
-    );
-  } catch (error) {
-    console.error('[telegram] Не удалось показать платежи:', (error as Error).message);
-  }
+  await reply(chatId,
+    [`📅 <b>Платежи за текущий месяц</b>`, '', ...lines,
+      '', regularItems.length ? 'Для отметки обязательного платежа выберите его ниже.' : ''].filter(Boolean).join('\n'),
+    { reply_markup: { inline_keyboard: keyboard } },
+  );
 }
 
 async function askPay(
@@ -312,11 +344,7 @@ async function askPay(
     ],
   };
 
-  if (messageId) {
-    await editOrSendBotMessage(chatId, messageId, text, { reply_markup: keyboard });
-    return;
-  }
-  await sendBotMessage(chatId, text, { reply_markup: keyboard });
+  await reply(chatId, text, { reply_markup: keyboard });
 }
 
 async function confirmPay(
@@ -345,11 +373,7 @@ async function confirmPay(
       `telegram:${installmentId}`,
     );
     const text = '✅ Платёж отмечен как оплаченный. Данные в Credit Tracker обновлены.';
-    if (messageId) {
-      await editOrSendBotMessage(chatId, messageId, text);
-    } else {
-      await reply(chatId, text);
-    }
+    await dashboardMessage(chatId, userId);
     return { ok: true, text };
   } catch (error) {
     const text =
@@ -359,10 +383,141 @@ async function confirmPay(
   }
 }
 
+
+async function earlyMessage(chatId: number | string): Promise<void> {
+  await reply(chatId, '<b>⚡ Досрочное погашение</b>\n\nВыберите стратегию:', {
+    reply_markup: { inline_keyboard: [
+      [{ text: '🏔 Лавина — сначала высокая ставка', callback_data: 'early:mode:avalanche' }],
+      [{ text: '⛄ Снежный ком — сначала меньший долг', callback_data: 'early:mode:snowball' }],
+      [{ text: '↩️ На главную', callback_data: 'nav:home' }],
+    ] },
+  });
+}
+
+async function earlyCreditsMessage(
+  chatId: number | string, userId: string, mode: 'avalanche' | 'snowball',
+): Promise<void> {
+  const credits = await prisma.credit.findMany({
+    where: {
+      userId,
+      status: 'ACTIVE',
+      type: { notIn: ['LOAN', 'CREDIT_CARD', 'MICROLOAN'] },
+      outstanding: { gt: 0 },
+    },
+    select: { id: true, name: true, outstanding: true, annualRate: true },
+    orderBy: mode === 'avalanche'
+      ? [{ annualRate: 'desc' }, { outstanding: 'desc' }]
+      : [{ outstanding: 'asc' }, { annualRate: 'desc' }],
+  });
+  if (credits.length === 0) {
+    await reply(chatId, 'Нет активных кредитов, для которых доступно досрочное погашение.', {
+      reply_markup: { inline_keyboard: [[{ text: '↩️ К выбору стратегии', callback_data: 'nav:early' }]] },
+    });
+    return;
+  }
+  const strategyLabel = mode === 'avalanche' ? 'Лавина' : 'Снежный ком';
+  const keyboard = credits.map((credit) => [{
+    text: `${credit.name.slice(0, 28)} · ${formatMoney(Number(credit.outstanding))}`,
+    callback_data: `early:credit:${credit.id}`,
+  }]);
+  keyboard.push([{ text: '↩️ К выбору стратегии', callback_data: 'nav:early' }]);
+  await reply(chatId, `<b>⚡ Досрочное погашение · ${strategyLabel}</b>\n\nВыберите кредит. Суммы будут предложены с шагом 1 000 ₽.`, {
+    reply_markup: { inline_keyboard: keyboard },
+  });
+}
+
+async function earlyAmountsMessage(chatId: number | string, userId: string, creditId: string): Promise<void> {
+  const credit = await prisma.credit.findFirst({
+    where: { id: creditId, userId, status: 'ACTIVE' },
+    select: { id: true, name: true, type: true, outstanding: true },
+  });
+  if (!credit || ['LOAN', 'CREDIT_CARD', 'MICROLOAN'].includes(credit.type)) {
+    await reply(chatId, '❌ Этот кредит не найден или досрочное погашение для него недоступно.', {
+      reply_markup: { inline_keyboard: [[{ text: '↩️ К списку долгов', callback_data: 'nav:early' }]] },
+    });
+    return;
+  }
+  const amounts = earlyRepaymentPresets(Number(credit.outstanding));
+  if (amounts.length === 0) {
+    await reply(chatId, `По кредиту «${escapeHtml(credit.name)}» остаток меньше 1 000 ₽. Быстрые суммы доступны только кратно 1 000 ₽.`, {
+      reply_markup: { inline_keyboard: [[{ text: '↩️ К списку долгов', callback_data: 'nav:early' }]] },
+    });
+    return;
+  }
+  const rows: { text: string; callback_data: string }[][] = [];
+  for (let index = 0; index < amounts.length; index += 2) {
+    rows.push(amounts.slice(index, index + 2).map((amount) => ({
+      text: formatMoney(amount),
+      callback_data: `early:select:${credit.id}:${amount}`,
+    })));
+  }
+  rows.push([{ text: '↩️ К списку долгов', callback_data: 'nav:early' }]);
+  await reply(chatId,
+    `<b>${escapeHtml(credit.name)}</b>\nОстаток: <b>${formatMoney(Number(credit.outstanding))}</b>\n\nВыберите сумму досрочного погашения:`,
+    { reply_markup: { inline_keyboard: rows } },
+  );
+}
+
+async function confirmEarlyMessage(
+  chatId: number | string, userId: string, creditId: string, amount: number,
+): Promise<void> {
+  const credit = await prisma.credit.findFirst({
+    where: { id: creditId, userId, status: 'ACTIVE' },
+    select: { id: true, name: true, type: true, outstanding: true },
+  });
+  if (!credit || ['LOAN', 'CREDIT_CARD', 'MICROLOAN'].includes(credit.type) ||
+      !Number.isInteger(amount) || amount < 1000 || amount % 1000 !== 0 ||
+      amount > Number(credit.outstanding)) {
+    await reply(chatId, '❌ Кредит или сумма изменились. Обновите список и выберите сумму заново.', {
+      reply_markup: { inline_keyboard: [[{ text: '↩️ К досрочному погашению', callback_data: 'nav:early' }]] },
+    });
+    return;
+  }
+  await reply(chatId,
+    `Подтвердите досрочное погашение:\n\n<b>${escapeHtml(credit.name)}</b>\nСумма: <b>${formatMoney(amount)}</b>\nОстаток до операции: ${formatMoney(Number(credit.outstanding))}\n\nОперация изменит остаток долга, график и историю платежей.`,
+    { reply_markup: { inline_keyboard: [
+      [{ text: '✅ Подтвердить досрочное погашение', callback_data: `early:ok:${credit.id}:${amount}` }],
+      [{ text: '↩️ Отмена', callback_data: 'nav:early' }],
+    ] } },
+  );
+}
+
+async function applyEarlyRepayment(
+  chatId: number | string, userId: string, creditId: string, amount: number, confirmationMessageId: number,
+): Promise<void> {
+  try {
+    const credit = await prisma.credit.findFirst({
+      where: { id: creditId, userId, status: 'ACTIVE' },
+      select: { id: true, name: true, type: true, outstanding: true },
+    });
+    if (!credit || ['LOAN', 'CREDIT_CARD', 'MICROLOAN'].includes(credit.type) ||
+        !Number.isInteger(amount) || amount < 1000 || amount % 1000 !== 0 ||
+        amount > Number(credit.outstanding)) {
+      throw new AppError(409, 'Кредит или остаток изменились. Операция не выполнена.');
+    }
+    await paymentsService.earlyRepayment(
+      userId,
+      creditId,
+      { amount, note: 'Досрочное погашение через Telegram' },
+      `telegram:early:${creditId}:${amount}:${confirmationMessageId}`,
+    );
+    await dashboardMessage(chatId, userId);
+  } catch (error) {
+    const message = error instanceof AppError
+      ? error.message
+      : 'Не удалось выполнить досрочное погашение. Проверьте сумму и попробуйте ещё раз.';
+    await reply(chatId, `❌ ${escapeHtml(message)}`, {
+      reply_markup: { inline_keyboard: [
+        [{ text: '↩️ К досрочному погашению', callback_data: 'nav:early' }],
+        [{ text: '🏠 На главную', callback_data: 'nav:home' }],
+      ] },
+    });
+  }
+}
+
 async function handleMessage(message: TelegramMessage): Promise<void> {
   const chatId = message.chat.id;
-  // Чистим прошлые ответы и саму команду: в чате остаётся только актуальный ответ.
-  await clearBotChat(chatId);
+  // Команда пользователя удаляется в личном чате; интерфейсное сообщение редактируем на месте.
   await deleteUserMessage(chatId, message.message_id, message.chat.type);
 
   const username = message.from?.username;
@@ -408,13 +563,18 @@ async function handleMessage(message: TelegramMessage): Promise<void> {
       await paymentsMessage(chatId, user.id);
       return;
 
+    case '/early':
+    case '/досрочно':
+      await earlyMessage(chatId);
+      return;
+
     case '/on':
     case '/вкл':
       await prisma.user.update({
         where: { id: user.id },
         data: { telegramNotificationsEnabled: true },
       });
-      await reply(chatId, '🔔 Уведомления включены.');
+      await dashboardMessage(chatId, user.id);
       return;
 
     case '/off':
@@ -423,7 +583,7 @@ async function handleMessage(message: TelegramMessage): Promise<void> {
         where: { id: user.id },
         data: { telegramNotificationsEnabled: false },
       });
-      await reply(chatId, '🔕 Уведомления выключены. Включить обратно: /on');
+      await dashboardMessage(chatId, user.id);
       return;
 
     case '/stop':
@@ -457,52 +617,84 @@ async function handleMessage(message: TelegramMessage): Promise<void> {
 
 async function handleCallback(query: TelegramCallbackQuery): Promise<void> {
   const chatId = query.message?.chat.id ?? query.from.id;
-  const userId = chatKey(query.from.id);
   const data = query.data ?? '';
   const parts = data.split(':');
-  const messageId = query.message?.message_id;
-
   const user = await getLinkedUser(chatId);
-  if (!user) {
+
+  if (!user || (query.message?.chat.type === 'private' && String(query.from.id) !== String(chatId))) {
     await telegramApi.answerCallbackQuery(query.id, 'Аккаунт не привязан').catch(() => undefined);
-    await clearBotChat(chatId);
     await reply(chatId, '🔗 Аккаунт не привязан. Откройте Настройки → Telegram в приложении.');
     return;
   }
 
-  if (parts[0] === 'pay' && parts[1] === 'ask' && parts[2]) {
-    await telegramApi.answerCallbackQuery(query.id).catch(() => undefined);
-    // Оставляем только сообщение, на кнопку которого нажали, — его и правим.
-    await clearBotChat(chatId, messageId);
-    await askPay(chatId, user.id, parts[2], messageId);
-    return;
-  }
-
-  if (parts[0] === 'pay' && parts[1] === 'ok' && parts[2]) {
-    await clearBotChat(chatId, messageId);
-    const result = await confirmPay(chatId, user.id, parts[2], messageId);
-    await telegramApi
-      .answerCallbackQuery(query.id, result.ok ? 'Оплата отмечена ✅' : result.text)
-      .catch(() => undefined);
-    return;
-  }
-
-  if (parts[0] === 'pay' && parts[1] === 'no') {
-    await telegramApi.answerCallbackQuery(query.id, 'Отменено').catch(() => undefined);
-    await clearBotChat(chatId, messageId);
-    if (messageId) {
-      await editOrSendBotMessage(chatId, messageId, '↩️ Оплата отменена.');
-    } else {
-      await reply(chatId, '↩️ Оплата отменена.');
+  try {
+    if (parts[0] === 'nav') {
+      await telegramApi.answerCallbackQuery(query.id).catch(() => undefined);
+      if (parts[1] === 'home') await dashboardMessage(chatId, user.id);
+      else if (parts[1] === 'debts') await debtsMessage(chatId, user.id);
+      else if (parts[1] === 'payments') await paymentsMessage(chatId, user.id);
+      else if (parts[1] === 'early') await earlyMessage(chatId);
+      else await dashboardMessage(chatId, user.id);
+      return;
     }
-    return;
+
+    if (parts[0] === 'early' && parts[1] === 'mode' &&
+        (parts[2] === 'avalanche' || parts[2] === 'snowball')) {
+      await telegramApi.answerCallbackQuery(query.id).catch(() => undefined);
+      await earlyCreditsMessage(chatId, user.id, parts[2]);
+      return;
+    }
+
+    if (parts[0] === 'early' && parts[1] === 'credit' && parts[2]) {
+      await telegramApi.answerCallbackQuery(query.id).catch(() => undefined);
+      await earlyAmountsMessage(chatId, user.id, parts[2]);
+      return;
+    }
+
+    if (parts[0] === 'early' && parts[1] === 'select' && parts[2] && parts[3]) {
+      const amount = Number(parts[3]);
+      await telegramApi.answerCallbackQuery(query.id).catch(() => undefined);
+      await confirmEarlyMessage(chatId, user.id, parts[2], amount);
+      return;
+    }
+
+    if (parts[0] === 'early' && parts[1] === 'ok' && parts[2] && parts[3]) {
+      const amount = Number(parts[3]);
+      await telegramApi.answerCallbackQuery(query.id, 'Проверяю операцию…').catch(() => undefined);
+      const confirmationMessageId = query.message?.message_id;
+      if (!confirmationMessageId) {
+        await telegramApi.answerCallbackQuery(query.id, 'Не удалось проверить экран подтверждения').catch(() => undefined);
+        return;
+      }
+      await applyEarlyRepayment(chatId, user.id, parts[2], amount, confirmationMessageId);
+      return;
+    }
+
+    if (parts[0] === 'pay' && parts[1] === 'ask' && parts[2]) {
+      await telegramApi.answerCallbackQuery(query.id).catch(() => undefined);
+      await askPay(chatId, user.id, parts[2]);
+      return;
+    }
+
+    if (parts[0] === 'pay' && parts[1] === 'ok' && parts[2]) {
+      await telegramApi.answerCallbackQuery(query.id).catch(() => undefined);
+      await confirmPay(chatId, user.id, parts[2]);
+      return;
+    }
+
+    if (parts[0] === 'pay' && parts[1] === 'no') {
+      await telegramApi.answerCallbackQuery(query.id, 'Отменено').catch(() => undefined);
+      await dashboardMessage(chatId, user.id);
+      return;
+    }
+  } catch (error) {
+    console.error('[telegram] Ошибка callback:', (error as Error).message);
+    await reply(chatId, '❌ Не удалось выполнить действие. Обновите экран и попробуйте снова.');
   }
 
-  await telegramApi.answerCallbackQuery(query.id).catch(() => undefined);
-  await clearBotChat(chatId);
-  await reply(chatId, 'Кнопка устарела. Откройте /payments заново.');
+  await telegramApi.answerCallbackQuery(query.id, 'Кнопка устарела').catch(() => undefined);
+  await dashboardMessage(chatId, user.id);
 }
-
 /** Единая точка входа для webhook. Ошибки логируем, но не пробрасываем. */
 export async function handleTelegramUpdate(update: TelegramUpdate): Promise<void> {
   try {
