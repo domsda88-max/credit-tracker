@@ -381,7 +381,19 @@ async function confirmPay(
 }
 
 
-async function earlyMessage(chatId: number | string, userId: string): Promise<void> {
+async function earlyMessage(chatId: number | string): Promise<void> {
+  await reply(chatId, '<b>⚡ Досрочное погашение</b>\n\nВыберите стратегию:', {
+    reply_markup: { inline_keyboard: [
+      [{ text: '🏔 Лавина — сначала высокая ставка', callback_data: 'early:mode:avalanche' }],
+      [{ text: '⛄ Снежный ком — сначала меньший долг', callback_data: 'early:mode:snowball' }],
+      [{ text: '↩️ На главную', callback_data: 'nav:home' }],
+    ] },
+  });
+}
+
+async function earlyCreditsMessage(
+  chatId: number | string, userId: string, mode: 'avalanche' | 'snowball',
+): Promise<void> {
   const credits = await prisma.credit.findMany({
     where: {
       userId,
@@ -390,20 +402,23 @@ async function earlyMessage(chatId: number | string, userId: string): Promise<vo
       outstanding: { gt: 0 },
     },
     select: { id: true, name: true, outstanding: true, annualRate: true },
-    orderBy: [{ annualRate: 'desc' }, { outstanding: 'desc' }],
+    orderBy: mode === 'avalanche'
+      ? [{ annualRate: 'desc' }, { outstanding: 'desc' }]
+      : [{ outstanding: 'asc' }, { annualRate: 'desc' }],
   });
   if (credits.length === 0) {
     await reply(chatId, 'Нет активных кредитов, для которых доступно досрочное погашение.', {
-      reply_markup: { inline_keyboard: [[{ text: '↩️ На главную', callback_data: 'nav:home' }]] },
+      reply_markup: { inline_keyboard: [[{ text: '↩️ К выбору стратегии', callback_data: 'nav:early' }]] },
     });
     return;
   }
+  const strategyLabel = mode === 'avalanche' ? 'Лавина' : 'Снежный ком';
   const keyboard = credits.map((credit) => [{
     text: `${credit.name.slice(0, 28)} · ${formatMoney(Number(credit.outstanding))}`,
     callback_data: `early:credit:${credit.id}`,
   }]);
-  keyboard.push([{ text: '↩️ На главную', callback_data: 'nav:home' }]);
-  await reply(chatId, '<b>⚡ Досрочное погашение</b>\n\nВыберите кредит. Суммы будут предложены с шагом 1 000 ₽.', {
+  keyboard.push([{ text: '↩️ К выбору стратегии', callback_data: 'nav:early' }]);
+  await reply(chatId, `<b>⚡ Досрочное погашение · ${strategyLabel}</b>\n\nВыберите кредит. Суммы будут предложены с шагом 1 000 ₽.`, {
     reply_markup: { inline_keyboard: keyboard },
   });
 }
@@ -615,8 +630,15 @@ async function handleCallback(query: TelegramCallbackQuery): Promise<void> {
       if (parts[1] === 'home') await dashboardMessage(chatId, user.id);
       else if (parts[1] === 'debts') await debtsMessage(chatId, user.id);
       else if (parts[1] === 'payments') await paymentsMessage(chatId, user.id);
-      else if (parts[1] === 'early') await earlyMessage(chatId, user.id);
+      else if (parts[1] === 'early') await earlyMessage(chatId);
       else await dashboardMessage(chatId, user.id);
+      return;
+    }
+
+    if (parts[0] === 'early' && parts[1] === 'mode' &&
+        (parts[2] === 'avalanche' || parts[2] === 'snowball')) {
+      await telegramApi.answerCallbackQuery(query.id).catch(() => undefined);
+      await earlyCreditsMessage(chatId, user.id, parts[2]);
       return;
     }
 
