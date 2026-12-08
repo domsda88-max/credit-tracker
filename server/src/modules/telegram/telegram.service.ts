@@ -260,7 +260,7 @@ async function paymentsMessage(chatId: number | string, userId: string): Promise
       dueDate: { gte: monthStart, lt: nextMonthStart },
       credit: { userId, status: 'ACTIVE' },
     },
-    include: { credit: { select: { name: true, type: true, graceReplenishSum: true } } },
+    include: { credit: { select: { name: true, type: true, graceReplenishSum: true, frozen: true } } },
     orderBy: { dueDate: 'asc' },
   });
 
@@ -268,10 +268,13 @@ async function paymentsMessage(chatId: number | string, userId: string): Promise
     item.credit.type === 'CREDIT_CARD' &&
     Number(item.interestPart) === 0 &&
     Number(item.amount) === Number(item.credit.graceReplenishSum ?? -1);
-  const regularItems = items.filter((item) => !isGraceReplenishment(item));
-  const graceItems = items.filter(isGraceReplenishment);
+  const visibleItems = items.filter((item) =>
+    !(item.credit.type === 'CREDIT_CARD' && item.credit.frozen) || isGraceReplenishment(item),
+  );
+  const regularItems = visibleItems.filter((item) => !isGraceReplenishment(item));
+  const graceItems = visibleItems.filter(isGraceReplenishment);
 
-  if (items.length === 0) {
+  if (visibleItems.length === 0) {
     await reply(chatId, '🎉 В этом месяце открытых платежей по графику нет.', { reply_markup: {
       inline_keyboard: [[{ text: '↩️ На главную', callback_data: 'nav:home' }]],
     }});
