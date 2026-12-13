@@ -56,3 +56,20 @@ export function parseCommand(text: string | null | undefined): ParsedCommand {
 export function truncate(value: string, max: number): string {
   return value.length <= max ? value : `${value.slice(0, Math.max(0, max - 1))}…`;
 }
+
+
+/** Границы текущего UTC-календарного месяца: начало включительно, следующий месяц не включительно. */
+export function utcMonthRange(date: Date = new Date()): { start: Date; end: Date } {
+  return {
+    start: new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1)),
+    end: new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1)),
+  };
+}
+
+/** Быстрые суммы досрочного погашения кратно 1 000, не выше остатка. */
+export function earlyRepaymentPresets(balance: number): number[] {
+  if (!Number.isFinite(balance) || balance < 1000) return [];
+  const maxPreset = Math.floor(balance / 1000) * 1000;
+  return [1000, 2000, 3000, 4000, 5000, 6000, maxPreset]
+    .filter((amount, index, all) => amount <= maxPreset && all.indexOf(amount) === index);
+}
