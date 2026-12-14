@@ -54,7 +54,7 @@ export async function sendMotivationForUser(
     'MOTIVATION',
     `${userId}:MOTIVATION:${isoDate(today)}:slot${slot}`,
     {
-      title: '💡 Мотивация',
+      // Без заголовка: в уведомлении должен быть только сам текст мотивации.
       body: text,
       url: '/',
       tag: `motivation-${slot}`,

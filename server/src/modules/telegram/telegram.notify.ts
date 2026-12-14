@@ -5,7 +5,8 @@ import { clearBotNotifications, sendBotMessage } from './telegram.chat';
 import { escapeHtml } from './telegram.format';
 
 export interface TelegramPayload {
-  title: string;
+  /** Необязателен: у мотивационных сообщений заголовка нет. */
+  title?: string;
   body: string;
   /** Путь внутри приложения, например `/` или `/credits/<id>`. */
   url?: string;
@@ -42,7 +43,11 @@ export async function sendTelegramToUser(
 
   const safeBody =
     payload.body.length > 3500 ? `${payload.body.slice(0, 3499).trimEnd()}…` : payload.body;
-  const text = `<b>${escapeHtml(payload.title)}</b>\n${escapeHtml(safeBody)}`;
+  const title = payload.title?.trim();
+  // Если заголовка нет — отправляем только текст, без пустой жирной строки.
+  const text = title
+    ? `<b>${escapeHtml(title)}</b>\n${escapeHtml(safeBody)}`
+    : escapeHtml(safeBody);
 
   try {
     // Прошлое уведомление стираем, чтобы бот не заваливал чат напоминаниями.

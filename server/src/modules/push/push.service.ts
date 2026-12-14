@@ -6,7 +6,8 @@ import type { SubscribeDto } from './push.schemas';
 
 /** Полезная нагрузка push-уведомления (формат, который читает Service Worker). */
 export interface PushPayload {
-  title: string;
+  /** Необязателен: у мотивационных сообщений заголовка нет. */
+  title?: string;
   body: string;
   url?: string;
   tag?: string;

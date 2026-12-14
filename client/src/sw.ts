@@ -46,7 +46,8 @@ self.addEventListener('push', (event: PushEvent) => {
     }
   })();
 
-  const title = data.title ?? 'Credit Tracker';
+  // У мотивационных пушей заголовка нет — показываем только текст.
+  const title = data.title?.trim() ?? '';
   const options: NotificationOptions = {
     body: data.body ?? 'Напоминание о платеже',
     icon: '/pwa-192x192.png',
