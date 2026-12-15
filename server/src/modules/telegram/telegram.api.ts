@@ -1,13 +1,11 @@
-import http from 'node:http';
+﻿import http from 'node:http';
 import https from 'node:https';
 import { env } from '../../config/env';
 import { AppError } from '../../middlewares/errorHandler';
 
 /**
  * Минимальный клиент Telegram Bot API.
- *
- * Специально без внешней библиотеки: нужен только HTTPS-запрос и понятные
- * ошибки. Токен никогда не попадает в текст ошибки или логи.
+ * Работает без сторонних библиотек: один HTTPS-запрос на метод.
  */
 
 interface TelegramEnvelope<T> {
@@ -48,9 +46,27 @@ export interface InlineKeyboardButton {
   text: string;
   url?: string;
   callback_data?: string;
+  web_app?: { url: string };
 }
 
-export type ReplyMarkup = { inline_keyboard: InlineKeyboardButton[][] };
+export interface InlineKeyboardMarkup {
+  inline_keyboard: InlineKeyboardButton[][];
+}
+
+export interface ReplyKeyboardButton {
+  text: string;
+  web_app?: { url: string };
+}
+
+/** Постоянная клавиатура разделов под полем ввода. */
+export interface ReplyKeyboardMarkup {
+  keyboard: ReplyKeyboardButton[][];
+  resize_keyboard?: boolean;
+  is_persistent?: boolean;
+  input_field_placeholder?: string;
+}
+
+export type ReplyMarkup = InlineKeyboardMarkup | ReplyKeyboardMarkup;
 
 export interface SendMessageOptions {
   parse_mode?: 'HTML' | 'MarkdownV2';
@@ -174,6 +190,13 @@ export const telegramApi = {
 
   deleteWebhook() {
     return request<boolean>('deleteWebhook', { drop_pending_updates: true });
+  },
+
+  /** Кнопка меню чата (слева от поля ввода) — открывает Mini App. */
+  setChatMenuButton(
+    input: { type: 'web_app'; text: string; web_app: { url: string } } | { type: 'default' },
+  ) {
+    return request<boolean>('setChatMenuButton', { menu_button: input });
   },
 };
 

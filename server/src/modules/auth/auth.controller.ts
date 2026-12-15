@@ -1,5 +1,6 @@
-import type { Request, Response } from 'express';
+﻿import type { Request, Response } from 'express';
 import type { LoginDto, RegisterDto, UpdateSettingsDto } from './auth.schemas';
+import type { TelegramWebAppAuthDto } from '../telegram/telegram.schemas';
 import { authService } from './auth.service';
 
 export const authController = {
@@ -20,6 +21,11 @@ export const authController = {
 
   async updateSettings(req: Request, res: Response) {
     const result = await authService.updateSettings(req.user!.sub, req.body as UpdateSettingsDto);
+    res.json(result);
+  },
+
+  async telegramWebApp(req: Request, res: Response) {
+    const result = await authService.loginWithTelegram((req.body as TelegramWebAppAuthDto).initData);
     res.json(result);
   },
 };

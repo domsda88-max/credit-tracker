@@ -1,4 +1,4 @@
-import type { AuthResponse, User } from '../types';
+﻿import type { AuthResponse, User } from '../types';
 import { api } from './client';
 
 export const authApi = {
@@ -12,9 +12,14 @@ export const authApi = {
     return data;
   },
 
+  async telegramWebApp(initData: string): Promise<AuthResponse> {
+    const { data } = await api.post<AuthResponse>('/auth/telegram-webapp', { initData }, { skipAuthLogout: true });
+    return data;
+  },
+
   async me(): Promise<User> {
-    // Проверка сессии при загрузке: 401 обрабатывает restoreSession, а не
-    // глобальный interceptor — иначе временный сбой сеть стирал бы токен.
+    // Фоновый запрос при старте: 401 обрабатывает restoreSession, а не
+    // глобальный interceptor — иначе случайный сбой сети мог бы сломать сессию.
     const { data } = await api.get<User>('/auth/me', { skipAuthLogout: true });
     return data;
   },

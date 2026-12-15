@@ -248,5 +248,7 @@ model TelegramChatState {
   chatId          String   @id
   messageIds      String[] @default([])
   notificationIds String[] @default([])
+  // Состояние мастера ввода (JSON): оплата, досрочка, редактирование, создание.
+  state           Json?
   updatedAt       DateTime @updatedAt
 }

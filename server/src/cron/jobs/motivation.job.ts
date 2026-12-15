@@ -56,7 +56,6 @@ export async function sendMotivationForUser(
     {
       // Без заголовка: в уведомлении должен быть только сам текст мотивации.
       body: text,
-      url: '/',
       tag: `motivation-${slot}`,
     },
   );

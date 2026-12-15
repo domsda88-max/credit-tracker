@@ -4,6 +4,9 @@ import {
   formatDate,
   formatMoney,
   parseCommand,
+  parseDateInput,
+  parseMoneyInput,
+  parseNonNegativeMoneyInput,
   pluralDays,
   remainingAmount,
   truncate,
@@ -42,6 +45,33 @@ describe('Telegram: форматирование', () => {
   it('обрезает длинный текст', () => {
     expect(truncate('abcdef', 4)).toBe('abc…');
     expect(truncate('abc', 10)).toBe('abc');
+  });
+});
+
+describe('Telegram: разбор ввода', () => {
+  it('понимает суммы с пробелами, запятой и знаком рубля', () => {
+    expect(parseMoneyInput('1 250,50 ₽')).toBe(1250.5);
+    expect(parseMoneyInput('1250.5')).toBe(1250.5);
+    expect(parseMoneyInput('1\u00a0250')).toBe(1250);
+    expect(parseMoneyInput('0')).toBeNull();
+    expect(parseMoneyInput('-10')).toBeNull();
+    expect(parseMoneyInput('abc')).toBeNull();
+  });
+
+  it('ноль допустим для полей, которые можно сбросить', () => {
+    expect(parseNonNegativeMoneyInput('0')).toBe(0);
+    expect(parseNonNegativeMoneyInput('')).toBe(0);
+    expect(parseNonNegativeMoneyInput('500')).toBe(500);
+  });
+
+  it('понимает дату в разных форматах и отвергает несуществующую', () => {
+    const expected = new Date(Date.UTC(2026, 11, 12)).getTime();
+    expect(parseDateInput('12.12.2026')?.getTime()).toBe(expected);
+    expect(parseDateInput('12/12/26')?.getTime()).toBe(expected);
+    expect(parseDateInput('2026-12-12')?.getTime()).toBe(expected);
+    expect(parseDateInput('31.02.2026')).toBeNull();
+    expect(parseDateInput('12.13.2026')).toBeNull();
+    expect(parseDateInput('завтра')).toBeNull();
   });
 });
 
