@@ -26,7 +26,6 @@ import {
   btn,
   grid,
   homeRow,
-  mainKeyboard,
   SECTION_BUTTONS,
 } from './telegram.keyboards';
 import {
@@ -142,7 +141,17 @@ async function render(
   text: string,
   keyboard?: ReplyMarkup,
 ): Promise<void> {
-  const options = keyboard ? { reply_markup: keyboard } : {};
+  const normalizedKeyboard: ReplyMarkup | undefined = keyboard && 'inline_keyboard' in keyboard
+    ? {
+        inline_keyboard: [
+          ...keyboard.inline_keyboard,
+          [btn('💠 Обзор', 'nav:home'), btn('🏦 Задолженности', 'nav:debts')],
+          [btn('📅 Платежи', 'nav:payments'), btn('🎯 Свобода', 'nav:freedom')],
+          [btn('➕ Новый долг', 'nav:new'), btn('⚙️ Настройки', 'nav:settings')],
+        ],
+      }
+    : keyboard;
+  const options = normalizedKeyboard ? { reply_markup: normalizedKeyboard } : {};
   if (messageId != null) {
     await clearBotChat(chatId, messageId);
     await editOrSendBotMessage(chatId, messageId, text, options);
@@ -189,14 +198,15 @@ function helpText(): string {
     '<b>Credit Tracker</b> — личный помощник по долгам 💸',
     '',
     'Разделы — на клавиатуре ниже:',
-    '🏠 Главная — сводка и прогресс',
-    '💳 Долги — карточки кредитов и действия',
+    '💠 Обзор — сводка и прогресс',
+    '🏦 Задолженности — карточки кредитов и действия',
     '📅 Платежи — оплата и отмена',
-    '🚀 Свобода — дата свободы и ускорение',
+    '🎯 Свобода — дата свободы и ускорение',
     '⚙️ Настройки — напоминания, мотивация, доход',
     '➕ Новый долг — добавить кредит за пару шагов',
     '',
     '<b>Команды:</b>',
+    '/menu — открыть главное меню',
     '/status — сводка',
     '/debts — кредиты',
     '/payments — платежи',
@@ -211,13 +221,10 @@ function helpText(): string {
 
 /* --------------------------------- экраны --------------------------------- */
 
-type HomeOptions = { withReplyKeyboard?: boolean };
-
 async function homeScreen(
   chatId: number | string,
   user: LinkedUser,
   messageId?: number,
-  options: HomeOptions = {},
 ): Promise<void> {
   let summary: any = null;
   try {
@@ -226,7 +233,7 @@ async function homeScreen(
     console.error('[telegram] Не удалось построить сводку:', (error as Error).message);
   }
 
-  const lines: string[] = ['<b>🏠 Главная</b>', ''];
+  const lines: string[] = ['<b>💠 Обзор</b>', ''];
   lines.push(`👤 ${escapeHtml(user.name || user.email)}`);
 
   if (summary) {
@@ -254,16 +261,9 @@ async function homeScreen(
   lines.push('', 'Выбирай раздел на клавиатуре ниже или жми кнопки 👇');
 
   const appUrl = appBaseUrl();
-  const keyboard: ReplyMarkup = options.withReplyKeyboard
-    ? mainKeyboard
-    : {
-        inline_keyboard: [
-          [btn('💳 Долги', 'nav:debts'), btn('📅 Платежи', 'nav:payments')],
-          [btn('🚀 Свобода', 'nav:freedom'), btn('➕ Новый долг', 'nav:new')],
-          ...(appUrl ? [[{ text: '📱 Открыть приложение', web_app: { url: appUrl } }]] : []),
-          [btn('⚙️ Настройки', 'nav:settings')],
-        ],
-      };
+  const keyboard: ReplyMarkup = {
+    inline_keyboard: appUrl ? [[{ text: '📱 Открыть приложение', web_app: { url: appUrl } }]] : [],
+  };
 
   await render(chatId, messageId, lines.join('\n'), keyboard);
 }
@@ -280,7 +280,7 @@ async function debtsScreen(
 
   if (active.length === 0) {
     const text = [
-      '<b>💳 Долги</b>',
+      '<b>🏦 Задолженности</b>',
       '',
       closed > 0
         ? `Закрыто кредитов: <b>${closed}</b>. Новых активных нет 🎉`
@@ -314,7 +314,7 @@ async function debtsScreen(
   );
 
   const lines = [
-    `<b>💳 Долги</b> · активных ${active.length}`,
+    `<b>🏦 Задолженности</b> · активных ${active.length}`,
     '',
     ...active.map((credit) => {
       const next = credit.nextPayment;
@@ -703,7 +703,7 @@ async function freedomScreen(
     await render(
       chatId,
       messageId,
-      '<b>🚀 Свобода</b>\n\nАктивных долгов нет — ты уже свободен! 🎉',
+      '<b>🎯 Свобода</b>\n\nАктивных долгов нет — ты уже свободен! 🎉',
       { inline_keyboard: [homeRow()] },
     );
     return;
@@ -711,7 +711,7 @@ async function freedomScreen(
 
   const acc = summary.accelerator;
   const lines = [
-    '<b>🚀 Свобода от долгов</b>',
+    '<b>🎯 Свобода от долгов</b>',
     '',
     summary.debtFreeDate
       ? `🏁 Дата свободы: <b>${formatDate(summary.debtFreeDate)}</b>`
@@ -1984,7 +1984,7 @@ async function startMessage(chatId: number | string): Promise<void> {
     return;
   }
 
-  await homeScreen(chatId, user, undefined, { withReplyKeyboard: true });
+  await homeScreen(chatId, user);
 }
 
 async function startWithCode(
@@ -2031,7 +2031,7 @@ async function startWithCode(
 
   const user = await getLinkedUser(chatId);
   if (user) {
-    await homeScreen(chatId, user, undefined, { withReplyKeyboard: true });
+    await homeScreen(chatId, user);
   } else {
     await reply(chatId, '✅ Готово! Telegram привязан к аккаунту.');
   }
@@ -2058,9 +2058,17 @@ async function handleMessage(message: TelegramMessage): Promise<void> {
     return;
   }
 
+  if (command === '/menu' || command === '/меню') {
+    await clearWizardState(String(chatId));
+    const user = await getLinkedUser(chatId);
+    if (user) await homeScreen(chatId, user);
+    else await reply(chatId, '🔗 Аккаунт не привязан. Открой Credit Tracker → Настройки → Telegram.');
+    return;
+  }
+
   if (command === '/help' || command === '/помощь') {
     await clearWizardState(String(chatId));
-    await render(chatId, undefined, helpText(), mainKeyboard);
+    await render(chatId, undefined, helpText(), { inline_keyboard: [] });
     return;
   }
 
@@ -2164,7 +2172,7 @@ async function handleMessage(message: TelegramMessage): Promise<void> {
         await homeScreen(chatId, user);
         return;
       }
-      await render(chatId, undefined, helpText(), mainKeyboard);
+      await render(chatId, undefined, helpText(), { inline_keyboard: [] });
   }
 }
 

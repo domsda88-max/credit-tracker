@@ -7,10 +7,10 @@ import type { InlineKeyboardButton, ReplyKeyboardMarkup } from './telegram.api';
  * редактировании сообщений). Внутри экранов — inline-кнопки действий.
  */
 
-export const BTN_HOME = '🏠 Главная';
-export const BTN_DEBTS = '💳 Долги';
+export const BTN_HOME = '💠 Обзор';
+export const BTN_DEBTS = '🏦 Задолженности';
 export const BTN_PAYMENTS = '📅 Платежи';
-export const BTN_FREEDOM = '🚀 Свобода';
+export const BTN_FREEDOM = '🎯 Свобода';
 export const BTN_SETTINGS = '⚙️ Настройки';
 export const BTN_NEW = '➕ Новый долг';
 
