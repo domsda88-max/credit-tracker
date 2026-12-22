@@ -54,19 +54,16 @@ export async function sendTelegramToUser(
   try {
     // Прошлое уведомление стираем, чтобы бот не заваливал чат напоминаниями.
     await clearBotNotifications(user.telegramChatId);
+    const inlineKeyboard = [
+      ...(payload.telegramActions ?? []).map((action) => [
+        { text: action.text, callback_data: action.callbackData },
+      ]),
+      ...(appButton(payload.url)?.inline_keyboard ?? []),
+    ];
     await sendBotMessage(
       user.telegramChatId,
       text,
-      {
-        reply_markup: {
-          inline_keyboard: [
-            ...(payload.telegramActions ?? []).map((action) => [
-              { text: action.text, callback_data: action.callbackData },
-            ]),
-            ...(appButton(payload.url)?.inline_keyboard ?? []),
-          ],
-        },
-      },
+      inlineKeyboard.length > 0 ? { reply_markup: { inline_keyboard: inlineKeyboard } } : {},
       'notification',
     );
     return true;
