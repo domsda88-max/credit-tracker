@@ -259,6 +259,38 @@ describe('Telegram-бот: сценарии', () => {
     expect(mocks.clearChat).toHaveBeenCalledWith(CHAT_ID, 10);
   });
 
+  it('кнопка из напоминания сохраняет остальные платежи в том же сообщении', async () => {
+    mocks.userFindUnique.mockResolvedValue(linkedUser);
+    mocks.scheduleFindUnique.mockResolvedValue({
+      id: 's-1',
+      amount: 1000,
+      paidAmount: null,
+      dueDate: new Date(Date.UTC(2026, 11, 22)),
+      status: 'PENDING',
+      credit: { name: 'Карта А', userId: 'user-1' },
+    });
+    mocks.payInstallment.mockResolvedValue({});
+
+    const update: any = callback('reminderpaid:s-1');
+    update.callback_query.message.text = 'Сегодня платежи: Карта А и Карта Б';
+    update.callback_query.message.reply_markup = {
+      inline_keyboard: [
+        [{ text: 'Оплатил: Карта А', callback_data: 'reminderpaid:s-1' }],
+        [{ text: 'Оплатил: Карта Б', callback_data: 'reminderpaid:s-2' }],
+        [{ text: 'Открыть Credit Tracker', url: 'https://example.com' }],
+      ],
+    };
+
+    await handleTelegramUpdate(update);
+
+    const edit = mocks.editMessageText.mock.calls.at(-1);
+    expect(edit?.[2]).toContain('Оплачено: Карта А');
+    const buttons = (edit?.[3]?.reply_markup?.inline_keyboard ?? []).flat();
+    expect(buttons.some((button: any) => button.callback_data === 'reminderpaid:s-1')).toBe(false);
+    expect(buttons.some((button: any) => button.callback_data === 'reminderpaid:s-2')).toBe(true);
+    expect(buttons.some((button: any) => button.url === 'https://example.com')).toBe(true);
+  });
+
   it('чужий платёж нельзя оплатить через callback', async () => {
     mocks.userFindUnique.mockResolvedValue(linkedUser);
     mocks.scheduleFindUnique.mockResolvedValue({
@@ -365,7 +397,7 @@ describe('Telegram-бот: сценарии', () => {
         paymentType: 'ANNUITY',
       }),
     );
-    expect(mocks.sendMessage.mock.calls.at(-1)?.[1]).toContain('Кредит добавлен');
+    expect(mocks.sendMessage.mock.calls.at(-1)?.[1]).toContain('Новый долг добавлен');
   });
 
   it('оплата с другой суммой использует введённое значение', async () => {

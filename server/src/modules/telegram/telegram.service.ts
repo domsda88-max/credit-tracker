@@ -125,6 +125,17 @@ type LinkedUser = NonNullable<Awaited<ReturnType<typeof getLinkedUser>>>;
  * Отправить/заменить экран. В callback-сценарии сохраняем сообщение, на кнопку
  * которого нажали, и правим его на месте — в чате остаётся один экран.
  */
+function removeInlineCallbackButton(
+  markup: InlineKeyboardMarkup | undefined,
+  callbackData: string,
+): InlineKeyboardMarkup {
+  return {
+    inline_keyboard: (markup?.inline_keyboard ?? [])
+      .map((row) => row.filter((button) => button.callback_data !== callbackData))
+      .filter((row) => row.length > 0),
+  };
+}
+
 async function render(
   chatId: number | string,
   messageId: number | undefined,
@@ -1728,7 +1739,7 @@ async function handleCreateInput(
       chatId,
       messageId,
       [
-        '🎉 <b>Готово! Кредит добавлен.</b>',
+        '🎉 <b>Готово! Новый долг добавлен.</b>',
         '',
         `💳 ${escapeHtml(credit.name)}`,
         `💰 Сумма: ${formatMoney(credit.principal)}`,
@@ -2255,6 +2266,61 @@ async function handleCallback(query: TelegramCallbackQuery): Promise<void> {
           inline_keyboard: [[btn('← К кредиту', `card:${parts[1]}`)], homeRow()],
         });
       }
+      return;
+    }
+
+    // Подтверждение фактической оплаты из напоминания.
+    if (parts[0] === 'reminderpaid' && parts[1]) {
+      const installment = await prisma.paymentSchedule.findUnique({
+        where: { id: parts[1] },
+        include: { credit: { select: { name: true, userId: true } } },
+      });
+      if (!installment || installment.credit.userId !== user.id) {
+        await render(chatId, messageId, '❌ Платёж не найден или недоступен.', {
+          inline_keyboard: [homeRow()],
+        });
+        return;
+      }
+
+      // Убираем только нажатую кнопку: остальные долги из этого же дайджеста
+      // должны оставаться доступными для подтверждения.
+      const callbackData = `reminderpaid:${installment.id}`;
+      const keyboard = removeInlineCallbackButton(query.message?.reply_markup, callbackData);
+      const currentText = query.message?.text ?? 'Напоминание о платежах';
+      if (installment.status === 'PAID') {
+        const alreadyMarked = `Оплачено: ${installment.credit.name} —`;
+        const text = currentText.includes(alreadyMarked)
+          ? currentText
+          : `${currentText}\\n\\nℹ️ Платёж «${escapeHtml(installment.credit.name)}» уже отмечен оплаченным.`;
+        await render(chatId, messageId, text, keyboard);
+        return;
+      }
+
+      const amount = remainingAmount(Number(installment.amount), Number(installment.paidAmount ?? 0));
+      if (amount <= 0) {
+        await render(
+          chatId,
+          messageId,
+          `${currentText}\\n\\nℹ️ По платежу «${escapeHtml(installment.credit.name)}» остаток уже равен нулю.`,
+          keyboard,
+        );
+        return;
+      }
+
+      const paidAt = new Date();
+      await paymentsService.payInstallment(
+        user.id,
+        installment.id,
+        { amount, paidAt },
+        `telegram-reminder:${installment.id}:${String(installment.paidAmount ?? 0)}`,
+      );
+      const paidLine = `Оплачено: ${installment.credit.name} — ${formatMoney(amount)}`;
+      await render(
+        chatId,
+        messageId,
+        `${currentText}\\n\\n✅ ${escapeHtml(paidLine)}\\n📅 ${formatDate(paidAt)}\\n\\nДанные Credit Tracker обновлены.`,
+        keyboard,
+      );
       return;
     }
 

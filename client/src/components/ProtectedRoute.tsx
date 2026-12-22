@@ -1,11 +1,20 @@
-﻿import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuthStore } from '../store/auth';
 import { authApi } from '../api/auth';
 
+type TelegramWebApp = {
+  initData?: string;
+  ready?: () => void;
+  expand?: () => void;
+};
+
+function getTelegramWebApp(): TelegramWebApp | undefined {
+  return (window as Window & { Telegram?: { WebApp?: TelegramWebApp } }).Telegram?.WebApp;
+}
+
 function isTelegramMiniApp(): boolean {
-  const tg = (window as any).Telegram?.WebApp;
-  return Boolean(tg && tg.initData);
+  return Boolean(getTelegramWebApp()?.initData);
 }
 
 /** Не пускает неавторизованных; проверяет токен через /auth/me. */
@@ -21,9 +30,9 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
 
     const run = async () => {
       // Telegram Mini App: если есть initData, но нет сессии — логиним автоматически.
-      if (!token && isTelegramMiniApp() && !tgTried) {
+      const tg = getTelegramWebApp();
+      if (!token && tg?.initData && !tgTried) {
         try {
-          const tg = (window as any).Telegram.WebApp;
           tg.ready?.();
           tg.expand?.();
           const { user, token: newToken } = await authApi.telegramWebApp(tg.initData);

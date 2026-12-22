@@ -1,6 +1,6 @@
 import { prisma } from '../../config/prisma';
 import { env } from '../../config/env';
-import { isTelegramConfigured, type ReplyMarkup } from './telegram.api';
+import { isTelegramConfigured, type InlineKeyboardMarkup } from './telegram.api';
 import { clearBotNotifications, sendBotMessage } from './telegram.chat';
 import { escapeHtml } from './telegram.format';
 
@@ -10,9 +10,11 @@ export interface TelegramPayload {
   body: string;
   /** Путь внутри приложения, например `/` или `/credits/<id>`. */
   url?: string;
+  /** Действия Telegram для уведомлений с подтверждением оплаты. */
+  telegramActions?: Array<{ text: string; callbackData: string }>;
 }
 
-function appButton(url?: string): ReplyMarkup | undefined {
+function appButton(url?: string): InlineKeyboardMarkup | undefined {
   const base = env.APP_URL ?? env.PUBLIC_BASE_URL ?? process.env.RENDER_EXTERNAL_URL;
   if (!base || !url) return undefined;
   const normalized = base.replace(/\/+$/, '');
@@ -52,10 +54,16 @@ export async function sendTelegramToUser(
   try {
     // Прошлое уведомление стираем, чтобы бот не заваливал чат напоминаниями.
     await clearBotNotifications(user.telegramChatId);
+    const inlineKeyboard = [
+      ...(payload.telegramActions ?? []).map((action) => [
+        { text: action.text, callback_data: action.callbackData },
+      ]),
+      ...(appButton(payload.url)?.inline_keyboard ?? []),
+    ];
     await sendBotMessage(
       user.telegramChatId,
       text,
-      { reply_markup: appButton(payload.url) },
+      inlineKeyboard.length > 0 ? { reply_markup: { inline_keyboard: inlineKeyboard } } : {},
       'notification',
     );
     return true;
