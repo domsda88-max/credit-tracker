@@ -26,7 +26,6 @@ import {
   btn,
   grid,
   homeRow,
-  mainKeyboard,
   SECTION_BUTTONS,
 } from './telegram.keyboards';
 import {
@@ -142,7 +141,17 @@ async function render(
   text: string,
   keyboard?: ReplyMarkup,
 ): Promise<void> {
-  const options = keyboard ? { reply_markup: keyboard } : {};
+  const normalizedKeyboard: ReplyMarkup | undefined = keyboard && 'inline_keyboard' in keyboard
+    ? {
+        inline_keyboard: [
+          ...keyboard.inline_keyboard,
+          [btn('🏠 Главная', 'nav:home'), btn('💳 Долги', 'nav:debts')],
+          [btn('📅 Платежи', 'nav:payments'), btn('🚀 Свобода', 'nav:freedom')],
+          [btn('➕ Новый долг', 'nav:new'), btn('⚙️ Настройки', 'nav:settings')],
+        ],
+      }
+    : keyboard;
+  const options = normalizedKeyboard ? { reply_markup: normalizedKeyboard } : {};
   if (messageId != null) {
     await clearBotChat(chatId, messageId);
     await editOrSendBotMessage(chatId, messageId, text, options);
@@ -197,6 +206,7 @@ function helpText(): string {
     '➕ Новый долг — добавить кредит за пару шагов',
     '',
     '<b>Команды:</b>',
+    '/menu — открыть главное меню',
     '/status — сводка',
     '/debts — кредиты',
     '/payments — платежи',
@@ -211,13 +221,10 @@ function helpText(): string {
 
 /* --------------------------------- экраны --------------------------------- */
 
-type HomeOptions = { withReplyKeyboard?: boolean };
-
 async function homeScreen(
   chatId: number | string,
   user: LinkedUser,
   messageId?: number,
-  options: HomeOptions = {},
 ): Promise<void> {
   let summary: any = null;
   try {
@@ -254,16 +261,9 @@ async function homeScreen(
   lines.push('', 'Выбирай раздел на клавиатуре ниже или жми кнопки 👇');
 
   const appUrl = appBaseUrl();
-  const keyboard: ReplyMarkup = options.withReplyKeyboard
-    ? mainKeyboard
-    : {
-        inline_keyboard: [
-          [btn('💳 Долги', 'nav:debts'), btn('📅 Платежи', 'nav:payments')],
-          [btn('🚀 Свобода', 'nav:freedom'), btn('➕ Новый долг', 'nav:new')],
-          ...(appUrl ? [[{ text: '📱 Открыть приложение', web_app: { url: appUrl } }]] : []),
-          [btn('⚙️ Настройки', 'nav:settings')],
-        ],
-      };
+  const keyboard: ReplyMarkup = {
+    inline_keyboard: appUrl ? [[{ text: '📱 Открыть приложение', web_app: { url: appUrl } }]] : [],
+  };
 
   await render(chatId, messageId, lines.join('\n'), keyboard);
 }
@@ -1984,7 +1984,7 @@ async function startMessage(chatId: number | string): Promise<void> {
     return;
   }
 
-  await homeScreen(chatId, user, undefined, { withReplyKeyboard: true });
+  await homeScreen(chatId, user);
 }
 
 async function startWithCode(
@@ -2031,7 +2031,7 @@ async function startWithCode(
 
   const user = await getLinkedUser(chatId);
   if (user) {
-    await homeScreen(chatId, user, undefined, { withReplyKeyboard: true });
+    await homeScreen(chatId, user);
   } else {
     await reply(chatId, '✅ Готово! Telegram привязан к аккаунту.');
   }
@@ -2058,9 +2058,17 @@ async function handleMessage(message: TelegramMessage): Promise<void> {
     return;
   }
 
+  if (command === '/menu' || command === '/меню') {
+    await clearWizardState(String(chatId));
+    const user = await getLinkedUser(chatId);
+    if (user) await homeScreen(chatId, user);
+    else await reply(chatId, '🔗 Аккаунт не привязан. Открой Credit Tracker → Настройки → Telegram.');
+    return;
+  }
+
   if (command === '/help' || command === '/помощь') {
     await clearWizardState(String(chatId));
-    await render(chatId, undefined, helpText(), mainKeyboard);
+    await render(chatId, undefined, helpText(), { inline_keyboard: [] });
     return;
   }
 
@@ -2164,7 +2172,7 @@ async function handleMessage(message: TelegramMessage): Promise<void> {
         await homeScreen(chatId, user);
         return;
       }
-      await render(chatId, undefined, helpText(), mainKeyboard);
+      await render(chatId, undefined, helpText(), { inline_keyboard: [] });
   }
 }
 
