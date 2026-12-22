@@ -313,15 +313,36 @@ describe('Telegram-бот: сценарии', () => {
     expect(telegramService.verifyWebhookSecret(undefined)).toBe(false);
   });
 
-  it('/start у привязанного пользователя показывает главную с клавиатурой разделов', async () => {
+  it('/start у привязанного пользователя показывает главную с полной inline-навигацией', async () => {
     mocks.userFindUnique.mockResolvedValue(linkedUser);
 
     await handleTelegramUpdate(message('/start'));
 
     const call = mocks.sendMessage.mock.calls.at(-1);
-    const keyboard = call?.[2]?.reply_markup?.keyboard;
-    expect(keyboard?.flat().map((button: any) => button.text)).toEqual(
-      expect.arrayContaining(['🏠 Главная', '💳 Долги', '📅 Платежи', '⚙️ Настройки']),
+    const buttons = call?.[2]?.reply_markup?.inline_keyboard?.flat() ?? [];
+    expect(buttons.map((button: any) => button.callback_data)).toEqual(
+      expect.arrayContaining(['nav:home', 'nav:debts', 'nav:payments', 'nav:freedom', 'nav:new', 'nav:settings']),
+    );
+  });
+
+  it('/menu возвращает пользователя на главную с полной навигацией', async () => {
+    mocks.userFindUnique.mockResolvedValue(linkedUser);
+    await handleTelegramUpdate(message('/menu'));
+    const call = mocks.sendMessage.mock.calls.at(-1);
+    const buttons = call?.[2]?.reply_markup?.inline_keyboard?.flat() ?? [];
+    expect(call?.[1]).toContain('Главная');
+    expect(buttons.some((button: any) => button.callback_data === 'nav:debts')).toBe(true);
+    expect(buttons.some((button: any) => button.callback_data === 'nav:settings')).toBe(true);
+  });
+
+  it('каждый inline-экран содержит полную навигацию по разделам', async () => {
+    mocks.userFindUnique.mockResolvedValue(linkedUser);
+    mocks.creditList.mockResolvedValue([]);
+    await handleTelegramUpdate(message('💳 Долги'));
+    const call = mocks.sendMessage.mock.calls.at(-1);
+    const buttons = call?.[2]?.reply_markup?.inline_keyboard?.flat() ?? [];
+    expect(buttons.map((button: any) => button.callback_data)).toEqual(
+      expect.arrayContaining(['nav:home', 'nav:debts', 'nav:payments', 'nav:freedom', 'nav:new', 'nav:settings']),
     );
   });
 
