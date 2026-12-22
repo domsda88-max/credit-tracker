@@ -1728,7 +1728,7 @@ async function handleCreateInput(
       chatId,
       messageId,
       [
-        '🎉 <b>Готово! Кредит добавлен.</b>',
+        '🎉 <b>Готово! Новый долг добавлен.</b>',
         '',
         `💳 ${escapeHtml(credit.name)}`,
         `💰 Сумма: ${formatMoney(credit.principal)}`,
