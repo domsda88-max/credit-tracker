@@ -365,7 +365,7 @@ describe('Telegram-бот: сценарии', () => {
         paymentType: 'ANNUITY',
       }),
     );
-    expect(mocks.sendMessage.mock.calls.at(-1)?.[1]).toContain('Кредит добавлен');
+    expect(mocks.sendMessage.mock.calls.at(-1)?.[1]).toContain('Новый долг добавлен');
   });
 
   it('оплата с другой суммой использует введённое значение', async () => {
