@@ -27,6 +27,7 @@ export interface TelegramMessage {
   chat: { id: number; type: string; username?: string; first_name?: string };
   from?: { id: number; username?: string; first_name?: string };
   text?: string;
+  reply_markup?: InlineKeyboardMarkup;
 }
 
 export interface TelegramCallbackQuery {

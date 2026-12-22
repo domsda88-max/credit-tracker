@@ -125,6 +125,17 @@ type LinkedUser = NonNullable<Awaited<ReturnType<typeof getLinkedUser>>>;
  * Отправить/заменить экран. В callback-сценарии сохраняем сообщение, на кнопку
  * которого нажали, и правим его на месте — в чате остаётся один экран.
  */
+function removeInlineCallbackButton(
+  markup: InlineKeyboardMarkup | undefined,
+  callbackData: string,
+): InlineKeyboardMarkup {
+  return {
+    inline_keyboard: (markup?.inline_keyboard ?? [])
+      .map((row) => row.filter((button) => button.callback_data !== callbackData))
+      .filter((row) => row.length > 0),
+  };
+}
+
 async function render(
   chatId: number | string,
   messageId: number | undefined,
@@ -2270,19 +2281,32 @@ async function handleCallback(query: TelegramCallbackQuery): Promise<void> {
         });
         return;
       }
+
+      // Убираем только нажатую кнопку: остальные долги из этого же дайджеста
+      // должны оставаться доступными для подтверждения.
+      const callbackData = `reminderpaid:${installment.id}`;
+      const keyboard = removeInlineCallbackButton(query.message?.reply_markup, callbackData);
+      const currentText = query.message?.text ?? 'Напоминание о платежах';
       if (installment.status === 'PAID') {
-        await render(chatId, messageId, '✅ Этот платёж уже отмечен оплаченным.', {
-          inline_keyboard: [[btn('📅 К платежам', 'nav:payments')], homeRow()],
-        });
+        const alreadyMarked = `Оплачено: ${installment.credit.name} —`;
+        const text = currentText.includes(alreadyMarked)
+          ? currentText
+          : `${currentText}\\n\\nℹ️ Платёж «${escapeHtml(installment.credit.name)}» уже отмечен оплаченным.`;
+        await render(chatId, messageId, text, keyboard);
         return;
       }
+
       const amount = remainingAmount(Number(installment.amount), Number(installment.paidAmount ?? 0));
       if (amount <= 0) {
-        await render(chatId, messageId, '✅ Остаток этого платежа уже равен нулю.', {
-          inline_keyboard: [[btn('📅 К платежам', 'nav:payments')], homeRow()],
-        });
+        await render(
+          chatId,
+          messageId,
+          `${currentText}\\n\\nℹ️ По платежу «${escapeHtml(installment.credit.name)}» остаток уже равен нулю.`,
+          keyboard,
+        );
         return;
       }
+
       const paidAt = new Date();
       await paymentsService.payInstallment(
         user.id,
@@ -2290,24 +2314,12 @@ async function handleCallback(query: TelegramCallbackQuery): Promise<void> {
         { amount, paidAt },
         `telegram-reminder:${installment.id}:${String(installment.paidAmount ?? 0)}`,
       );
+      const paidLine = `Оплачено: ${installment.credit.name} — ${formatMoney(amount)}`;
       await render(
         chatId,
         messageId,
-        [
-          '✅ <b>Платёж отмечен оплаченным</b>',
-          '',
-          `💳 ${escapeHtml(installment.credit.name)}`,
-          `💰 ${formatMoney(amount)}`,
-          `📅 ${formatDate(paidAt)}`,
-          '',
-          'Данные Credit Tracker обновлены.',
-        ].join('\n'),
-        {
-          inline_keyboard: [
-            [btn('📅 К платежам', 'nav:payments'), btn('💳 К долгам', 'nav:debts')],
-            homeRow(),
-          ],
-        },
+        `${currentText}\\n\\n✅ ${escapeHtml(paidLine)}\\n📅 ${formatDate(paidAt)}\\n\\nДанные Credit Tracker обновлены.`,
+        keyboard,
       );
       return;
     }
