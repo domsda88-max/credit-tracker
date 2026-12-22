@@ -2301,7 +2301,7 @@ async function handleCallback(query: TelegramCallbackQuery): Promise<void> {
           `📅 ${formatDate(paidAt)}`,
           '',
           'Данные Credit Tracker обновлены.',
-        ].join('\\n'),
+        ].join('\n'),
         {
           inline_keyboard: [
             [btn('📅 К платежам', 'nav:payments'), btn('💳 К долгам', 'nav:debts')],
