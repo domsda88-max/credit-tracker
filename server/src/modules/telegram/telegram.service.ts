@@ -145,8 +145,8 @@ async function render(
     ? {
         inline_keyboard: [
           ...keyboard.inline_keyboard,
-          [btn('🏠 Главная', 'nav:home'), btn('💳 Долги', 'nav:debts')],
-          [btn('📅 Платежи', 'nav:payments'), btn('🚀 Свобода', 'nav:freedom')],
+          [btn('💠 Обзор', 'nav:home'), btn('🏦 Задолженности', 'nav:debts')],
+          [btn('📅 Платежи', 'nav:payments'), btn('🎯 Свобода', 'nav:freedom')],
           [btn('➕ Новый долг', 'nav:new'), btn('⚙️ Настройки', 'nav:settings')],
         ],
       }
@@ -198,10 +198,10 @@ function helpText(): string {
     '<b>Credit Tracker</b> — личный помощник по долгам 💸',
     '',
     'Разделы — на клавиатуре ниже:',
-    '🏠 Главная — сводка и прогресс',
-    '💳 Долги — карточки кредитов и действия',
+    '💠 Обзор — сводка и прогресс',
+    '🏦 Задолженности — карточки кредитов и действия',
     '📅 Платежи — оплата и отмена',
-    '🚀 Свобода — дата свободы и ускорение',
+    '🎯 Свобода — дата свободы и ускорение',
     '⚙️ Настройки — напоминания, мотивация, доход',
     '➕ Новый долг — добавить кредит за пару шагов',
     '',
@@ -233,7 +233,7 @@ async function homeScreen(
     console.error('[telegram] Не удалось построить сводку:', (error as Error).message);
   }
 
-  const lines: string[] = ['<b>🏠 Главная</b>', ''];
+  const lines: string[] = ['<b>💠 Обзор</b>', ''];
   lines.push(`👤 ${escapeHtml(user.name || user.email)}`);
 
   if (summary) {
@@ -280,7 +280,7 @@ async function debtsScreen(
 
   if (active.length === 0) {
     const text = [
-      '<b>💳 Долги</b>',
+      '<b>🏦 Задолженности</b>',
       '',
       closed > 0
         ? `Закрыто кредитов: <b>${closed}</b>. Новых активных нет 🎉`
@@ -314,7 +314,7 @@ async function debtsScreen(
   );
 
   const lines = [
-    `<b>💳 Долги</b> · активных ${active.length}`,
+    `<b>🏦 Задолженности</b> · активных ${active.length}`,
     '',
     ...active.map((credit) => {
       const next = credit.nextPayment;
@@ -703,7 +703,7 @@ async function freedomScreen(
     await render(
       chatId,
       messageId,
-      '<b>🚀 Свобода</b>\n\nАктивных долгов нет — ты уже свободен! 🎉',
+      '<b>🎯 Свобода</b>\n\nАктивных долгов нет — ты уже свободен! 🎉',
       { inline_keyboard: [homeRow()] },
     );
     return;
@@ -711,7 +711,7 @@ async function freedomScreen(
 
   const acc = summary.accelerator;
   const lines = [
-    '<b>🚀 Свобода от долгов</b>',
+    '<b>🎯 Свобода от долгов</b>',
     '',
     summary.debtFreeDate
       ? `🏁 Дата свободы: <b>${formatDate(summary.debtFreeDate)}</b>`
