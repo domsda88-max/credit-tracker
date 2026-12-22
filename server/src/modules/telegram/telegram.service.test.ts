@@ -330,7 +330,7 @@ describe('Telegram-бот: сценарии', () => {
     await handleTelegramUpdate(message('/menu'));
     const call = mocks.sendMessage.mock.calls.at(-1);
     const buttons = call?.[2]?.reply_markup?.inline_keyboard?.flat() ?? [];
-    expect(call?.[1]).toContain('Главная');
+    expect(call?.[1]).toContain('Обзор');
     expect(buttons.some((button: any) => button.callback_data === 'nav:debts')).toBe(true);
     expect(buttons.some((button: any) => button.callback_data === 'nav:settings')).toBe(true);
   });
@@ -338,7 +338,7 @@ describe('Telegram-бот: сценарии', () => {
   it('каждый inline-экран содержит полную навигацию по разделам', async () => {
     mocks.userFindUnique.mockResolvedValue(linkedUser);
     mocks.creditList.mockResolvedValue([]);
-    await handleTelegramUpdate(message('💳 Долги'));
+    await handleTelegramUpdate(message('🏦 Задолженности'));
     const call = mocks.sendMessage.mock.calls.at(-1);
     const buttons = call?.[2]?.reply_markup?.inline_keyboard?.flat() ?? [];
     expect(buttons.map((button: any) => button.callback_data)).toEqual(
@@ -358,7 +358,7 @@ describe('Telegram-бот: сценарии', () => {
       },
     ]);
 
-    await handleTelegramUpdate(message('💳 Долги'));
+    await handleTelegramUpdate(message('🏦 Задолженности'));
 
     const call = mocks.sendMessage.mock.calls.at(-1);
     const buttons = (call?.[2]?.reply_markup?.inline_keyboard ?? []).flat();
@@ -554,7 +554,7 @@ describe('Telegram-бот: сценарии', () => {
       },
     ]);
 
-    await handleTelegramUpdate(message('💳 Долги'));
+    await handleTelegramUpdate(message('🏦 Задолженности'));
 
     const call = mocks.sendMessage.mock.calls.at(-1);
     const buttons = (call?.[2]?.reply_markup?.inline_keyboard ?? []).flat();
