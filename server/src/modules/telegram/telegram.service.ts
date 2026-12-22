@@ -2258,6 +2258,60 @@ async function handleCallback(query: TelegramCallbackQuery): Promise<void> {
       return;
     }
 
+    // Подтверждение фактической оплаты из напоминания.
+    if (parts[0] === 'reminderpaid' && parts[1]) {
+      const installment = await prisma.paymentSchedule.findUnique({
+        where: { id: parts[1] },
+        include: { credit: { select: { name: true, userId: true } } },
+      });
+      if (!installment || installment.credit.userId !== user.id) {
+        await render(chatId, messageId, '❌ Платёж не найден или недоступен.', {
+          inline_keyboard: [homeRow()],
+        });
+        return;
+      }
+      if (installment.status === 'PAID') {
+        await render(chatId, messageId, '✅ Этот платёж уже отмечен оплаченным.', {
+          inline_keyboard: [[btn('📅 К платежам', 'nav:payments')], homeRow()],
+        });
+        return;
+      }
+      const amount = remainingAmount(Number(installment.amount), Number(installment.paidAmount ?? 0));
+      if (amount <= 0) {
+        await render(chatId, messageId, '✅ Остаток этого платежа уже равен нулю.', {
+          inline_keyboard: [[btn('📅 К платежам', 'nav:payments')], homeRow()],
+        });
+        return;
+      }
+      const paidAt = new Date();
+      await paymentsService.payInstallment(
+        user.id,
+        installment.id,
+        { amount, paidAt },
+        `telegram-reminder:${installment.id}:${String(installment.paidAmount ?? 0)}`,
+      );
+      await render(
+        chatId,
+        messageId,
+        [
+          '✅ <b>Платёж отмечен оплаченным</b>',
+          '',
+          `💳 ${escapeHtml(installment.credit.name)}`,
+          `💰 ${formatMoney(amount)}`,
+          `📅 ${formatDate(paidAt)}`,
+          '',
+          'Данные Credit Tracker обновлены.',
+        ].join('\\n'),
+        {
+          inline_keyboard: [
+            [btn('📅 К платежам', 'nav:payments'), btn('💳 К долгам', 'nav:debts')],
+            homeRow(),
+          ],
+        },
+      );
+      return;
+    }
+
     // Оплата.
     if (parts[0] === 'pay' && parts[1] === 'ask' && parts[2]) {
       await payScreen(chatId, user, parts[2], messageId);

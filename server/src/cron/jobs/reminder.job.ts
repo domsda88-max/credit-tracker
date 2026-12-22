@@ -28,6 +28,7 @@ function localHour(timezone: string): number {
 }
 
 interface DueItem {
+  installmentId: string;
   creditName: string;
   amount: number;
   dueDate: Date;
@@ -76,6 +77,7 @@ async function sendDigestForUser(userId: string, leadDaysList: number[]): Promis
 
   for (const item of pending) {
     const entry: DueItem = {
+      installmentId: item.id,
       creditName: item.credit.name,
       amount: Number(item.amount),
       dueDate: item.dueDate,
@@ -117,6 +119,14 @@ async function sendDigestForUser(userId: string, leadDaysList: number[]): Promis
       body: `${describe(items)}\n💰 Итого: ${total.toLocaleString('ru-RU')} ₽`,
       url: '/',
       tag: `due-${lead}`,
+      ...(lead === 0
+        ? {
+            telegramActions: items.slice(0, 20).map((item) => ({
+              text: `✅ Оплатил: ${item.creditName.slice(0, 40)}`,
+              callbackData: `reminderpaid:${item.installmentId}`,
+            })),
+          }
+        : {}),
     });
   }
 }

@@ -11,6 +11,8 @@ export interface PushPayload {
   body: string;
   url?: string;
   tag?: string;
+  /** Используется Telegram-каналом, игнорируется Service Worker. */
+  telegramActions?: Array<{ text: string; callbackData: string }>;
 }
 
 export const pushService = {
